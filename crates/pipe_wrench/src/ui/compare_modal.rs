@@ -10,7 +10,7 @@ use hl7_core::{CharDiffKind, CharDiffSpan, DiffChangeKind};
 use crate::config::AppSettings;
 use crate::state::{normalize_hl7_for_multiline, SessionState, UniqueValuesSortColumn};
 use crate::ui::icons::{icon_labeled_button, paint_icon, IconKind};
-use crate::ui::theme::ThemePalette;
+use crate::ui::theme::{DiffPalette, ThemePalette};
 
 /// Render the **Unique Values / Field Distribution** modal when open.
 pub fn show_unique_values_modal(ctx: &Context, state: &mut SessionState, settings: &AppSettings) {
@@ -583,7 +583,7 @@ pub fn show_compare_messages_modal(
             ui.separator();
 
             // Theme-aware WinMerge diff colors + subtle alternating zebra striping for unchanged rows
-            let colors = DiffColors::for_theme(palette.is_dark);
+            let colors = DiffPalette::for_visuals(ui.visuals());
             let zebra_stripe_bg = ui.visuals().faint_bg_color;
             let mono_font = FontId::monospace(egui::TextStyle::Monospace.resolve(ui.style()).size);
             let total_w = ui.available_width();
@@ -1357,48 +1357,45 @@ fn is_valid_hl7_msh_payload(text: &str) -> bool {
     trimmed.len() >= 9 && trimmed.starts_with("MSH") && trimmed.as_bytes()[3].is_ascii_punctuation()
 }
 
-/// Render a prominent primary-accent button with a leading 13×13 vector icon and crisp white text.
+/// Render a prominent primary-accent button with a leading 14×14 vector icon and theme-aware text.
 fn primary_icon_labeled_button(
     ui: &mut egui::Ui,
     icon: IconKind,
     label: &str,
     enabled: bool,
-    is_dark: bool,
+    _is_dark: bool,
 ) -> egui::Response {
+    let palette = ThemePalette::for_visuals(ui.visuals());
     let font_id = egui::TextStyle::Button.resolve(ui.style());
     let fg = if enabled {
-        Color32::WHITE
+        palette.primary_btn_fg
     } else {
         ui.visuals().weak_text_color()
     };
     let fill = if enabled {
-        if is_dark {
-            Color32::from_rgb(0x1D, 0x6F, 0xC2)
-        } else {
-            Color32::from_rgb(0x15, 0x65, 0xC0)
-        }
+        palette.primary_btn_bg
     } else {
         ui.visuals().widgets.noninteractive.bg_fill
     };
     let label_galley = ui.painter().layout_no_wrap(label.to_string(), font_id, fg);
-    let left_pad = 10.0_f32;
+    let left_pad = 8.0_f32;
     let gutter = 20.0_f32;
-    let right_pad = 12.0_f32;
+    let right_pad = 8.0_f32;
     let desired = egui::vec2(
         left_pad + gutter + label_galley.size().x + right_pad,
-        (label_galley.size().y + 10.0).max(26.0),
+        (label_galley.size().y + 8.0).max(28.0),
     );
     let resp = ui.add_enabled(
         enabled,
         egui::Button::new("")
             .fill(fill)
-            .stroke(Stroke::new(1.0_f32, fill))
+            .stroke(Stroke::new(1.0_f32, palette.primary_btn_border))
             .corner_radius(CornerRadius::same(4))
             .min_size(desired),
     );
     if ui.is_rect_visible(resp.rect) {
-        let icon_center = egui::pos2(resp.rect.left() + left_pad + 6.5, resp.rect.center().y);
-        paint_icon(ui.painter(), icon, icon_center, fg, fill, 13.0);
+        let icon_center = egui::pos2(resp.rect.left() + left_pad + 7.0, resp.rect.center().y);
+        paint_icon(ui.painter(), icon, icon_center, fg, fill, 14.0);
         let label_pos = egui::pos2(
             resp.rect.left() + left_pad + gutter,
             resp.rect.center().y - label_galley.size().y * 0.5,
@@ -1406,48 +1403,6 @@ fn primary_icon_labeled_button(
         ui.painter().galley(label_pos, label_galley, fg);
     }
     resp
-}
-
-struct DiffColors {
-    mod_row_bg: Color32,
-    del_row_bg: Color32,
-    add_row_bg: Color32,
-    blank_row_bg: Color32,
-    del_char_bg: Color32,
-    add_char_bg: Color32,
-    mod_accent: Color32,
-    del_accent: Color32,
-    add_accent: Color32,
-}
-
-impl DiffColors {
-    fn for_theme(is_dark: bool) -> Self {
-        if is_dark {
-            Self {
-                mod_row_bg: Color32::from_rgb(0x2F, 0x26, 0x12),
-                del_row_bg: Color32::from_rgb(0x36, 0x1A, 0x1E),
-                add_row_bg: Color32::from_rgb(0x16, 0x31, 0x20),
-                blank_row_bg: Color32::from_rgb(0x21, 0x25, 0x2B),
-                del_char_bg: Color32::from_rgb(0x8E, 0x24, 0x2E),
-                add_char_bg: Color32::from_rgb(0x1D, 0x6F, 0x3B),
-                mod_accent: Color32::from_rgb(0xF2, 0xCC, 0x60),
-                del_accent: Color32::from_rgb(0xF8, 0x71, 0x71),
-                add_accent: Color32::from_rgb(0x4A, 0xDE, 0x80),
-            }
-        } else {
-            Self {
-                mod_row_bg: Color32::from_rgb(0xFF, 0xF8, 0xDC),
-                del_row_bg: Color32::from_rgb(0xFF, 0xEB, 0xEE),
-                add_row_bg: Color32::from_rgb(0xE8, 0xF5, 0xE9),
-                blank_row_bg: Color32::from_rgb(0xEE, 0xF0, 0xF3),
-                del_char_bg: Color32::from_rgb(0xFF, 0xB3, 0xBA),
-                add_char_bg: Color32::from_rgb(0xA5, 0xD6, 0xA7),
-                mod_accent: Color32::from_rgb(0x9A, 0x67, 0x00),
-                del_accent: Color32::from_rgb(0xC5, 0x30, 0x30),
-                add_accent: Color32::from_rgb(0x1B, 0x7F, 0x37),
-            }
-        }
-    }
 }
 
 /// Render a fixed-size, clipped diff cell rectangle (`width × height`) with inner horizontal padding
@@ -1505,7 +1460,7 @@ fn build_char_diff_layout_job(
     spans: &[CharDiffSpan],
     font_id: FontId,
     fg: Color32,
-    colors: &DiffColors,
+    colors: &DiffPalette,
     max_width: f32,
 ) -> LayoutJob {
     let mut job = LayoutJob {

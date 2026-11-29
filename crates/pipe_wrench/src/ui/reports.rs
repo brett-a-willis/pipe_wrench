@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Color32, Context, RichText, Sense, Ui, Window};
+use egui::{Context, RichText, Sense, Ui, Window};
 use egui_extras::{Column, TableBuilder};
 use hl7_core::{
     DelimitedExportOptions, DelimitedQuoteMode, ExportRowScope, FieldAddress, FixedWidthAlign,
@@ -312,7 +312,8 @@ fn show_sort_records_window(ctx: &Context, state: &mut SessionState, settings: &
             });
 
             if let Some(ref err) = dlg.error {
-                ui.colored_label(Color32::LIGHT_RED, err);
+                let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
+                ui.colored_label(palette.accent_red, err);
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -559,7 +560,8 @@ fn show_report_builder_window(ctx: &Context, state: &mut SessionState, settings:
             });
 
             if let Some(ref msg) = state.report_window.status_or_error {
-                ui.colored_label(Color32::LIGHT_YELLOW, msg);
+                let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
+                ui.colored_label(palette.warning, msg);
             }
 
             ui.separator();
@@ -689,15 +691,20 @@ fn show_report_table_grid(
             });
             for (col_idx, h_text) in headers.iter().enumerate() {
                 header.col(|ui| {
-                    let dir_marker = active_sort
+                    let sort_icon = active_sort
                         .iter()
                         .find(|k| k.column_index == col_idx)
-                        .map_or("", |k| match k.direction {
-                            SortDirection::Ascending => " ▲",
-                            SortDirection::Descending => " ▼",
+                        .map(|k| match k.direction {
+                            SortDirection::Ascending => crate::ui::icons::IconKind::ChevronUp,
+                            SortDirection::Descending => crate::ui::icons::IconKind::ChevronDown,
                         });
-                    let label = format!("{h_text}{dir_marker}");
-                    if ui.button(RichText::new(label).strong()).clicked() {
+                    let clicked = if let Some(icon) = sort_icon {
+                        crate::ui::icons::icon_labeled_button(ui, icon, h_text, true, None)
+                            .clicked()
+                    } else {
+                        ui.button(RichText::new(h_text).strong()).clicked()
+                    };
+                    if clicked {
                         *header_clicked_col = Some(col_idx);
                     }
                 });

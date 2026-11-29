@@ -1,7 +1,7 @@
 //! UI dialogs for editing records, fields, assigning values, find/replace,
 //! deleting segments/records, and changing message delimiters (EDIT-1..EDIT-9).
 
-use egui::{Color32, Context, TextEdit, Window};
+use egui::{Context, TextEdit, Window};
 use hl7_core::{
     AssignFieldCmd, ChangeDelimitersCmd, DeleteRecordsCmd, DeleteSegmentsCmd, EditError,
     EditFieldCmd, EditRecordCmd, FieldAddress, ReplaceCmd, ReplaceScope,
@@ -247,7 +247,7 @@ fn show_edit_segment_window(ctx: &Context, state: &mut SessionState, settings: &
         }
         if let Some(ref err) = dlg.error {
             ui.add_space(4.0);
-            ui.colored_label(Color32::LIGHT_RED, err);
+            ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
         }
         ui.separator();
         ui.horizontal(|ui| {
@@ -323,7 +323,7 @@ fn show_insert_segment_window(ctx: &Context, state: &mut SessionState, settings:
             }
             if let Some(ref err) = dlg.error {
                 ui.add_space(4.0);
-                ui.colored_label(Color32::LIGHT_RED, err);
+                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -397,7 +397,7 @@ fn show_edit_record_window(ctx: &Context, state: &mut SessionState, settings: &A
             }
 
             if let Some(ref err) = dlg.error {
-                ui.colored_label(Color32::LIGHT_RED, err);
+                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -451,7 +451,7 @@ fn show_edit_field_window(ctx: &Context, state: &mut SessionState, settings: &Ap
 
             if let Some(ref err) = dlg.error {
                 ui.add_space(4.0);
-                ui.colored_label(Color32::LIGHT_RED, err);
+                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
             }
 
             ui.add_space(8.0);
@@ -523,7 +523,7 @@ fn show_assign_field_window(ctx: &Context, state: &mut SessionState, settings: &
             );
 
             if let Some(ref err) = dlg.error {
-                ui.colored_label(Color32::LIGHT_RED, err);
+                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -612,7 +612,8 @@ fn show_replace_window(ctx: &Context, state: &mut SessionState, settings: &AppSe
             ui.checkbox(&mut dlg.case_sensitive, "Case sensitive");
 
             if let Some(ref msg) = dlg.status_or_error {
-                ui.colored_label(Color32::LIGHT_YELLOW, msg);
+                let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
+                ui.colored_label(palette.warning, msg);
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -694,11 +695,9 @@ fn show_change_delimiters_window(ctx: &Context, state: &mut SessionState, settin
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.colored_label(
-                Color32::from_rgb(230, 160, 40),
-                strings::WARN_CHANGE_DELIMITERS,
-            );
-            ui.add_space(6.0);
+            let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
+            ui.colored_label(palette.warning, strings::WARN_CHANGE_DELIMITERS);
+            ui.add_space(8.0);
             ui.label(format!(
                 "Current delimiters (field, component, repetition, escape, subcomponent): {}",
                 dlg.current_delimiters
@@ -712,7 +711,7 @@ fn show_change_delimiters_window(ctx: &Context, state: &mut SessionState, settin
                 );
             });
             if let Some(ref err) = dlg.error {
-                ui.colored_label(Color32::LIGHT_RED, err);
+                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
             }
             ui.separator();
             ui.horizontal(|ui| {

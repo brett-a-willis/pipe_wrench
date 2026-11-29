@@ -1,13 +1,15 @@
 //! Field list pane for the selected record (`§5.1`, `§5.2`, `§5.3`, `§5.5`, `G-2`, `NET-4`).
 
-use egui::{Color32, RichText, ScrollArea, Ui};
+use egui::{RichText, ScrollArea, Ui};
 
 use crate::config::AppSettings;
 use crate::state::SessionState;
 use crate::strings;
+use crate::ui::theme::ThemePalette;
 
 /// Render the field breakdown pane (`<address> [<description>] <value>`).
 pub fn show_field_list(ui: &mut Ui, state: &mut SessionState, settings: &AppSettings) {
+    let palette = ThemePalette::for_visuals(ui.visuals());
     let field_count = state
         .record_cache
         .as_ref()
@@ -17,10 +19,7 @@ pub fn show_field_list(ui: &mut Ui, state: &mut SessionState, settings: &AppSett
         ui.heading("Fields");
         ui.label(format!("({field_count} rows)"));
         if settings.decode_escape_sequences {
-            ui.colored_label(
-                Color32::from_rgb(100, 180, 240),
-                "[Escapes Decoded — Read-Only]",
-            );
+            ui.colored_label(palette.accent, "[Escapes Decoded — Read-Only]");
         }
     });
 
@@ -29,16 +28,13 @@ pub fn show_field_list(ui: &mut Ui, state: &mut SessionState, settings: &AppSett
         if cache.charset.is_unknown_fallback {
             let declared = cache.charset.declared.as_deref().unwrap_or("?");
             ui.colored_label(
-                Color32::from_rgb(230, 160, 40),
+                palette.warning,
                 format!("{}{declared}", strings::BANNER_UNKNOWN_CHARSET_PREFIX),
             );
         }
         // NET-4: Visible warning marker when an MLLP frame lacked a Start Block.
         if cache.missing_start_block {
-            ui.colored_label(
-                Color32::from_rgb(230, 120, 40),
-                strings::BADGE_MISSING_START_BLOCK,
-            );
+            ui.colored_label(palette.accent_orange, strings::BADGE_MISSING_START_BLOCK);
         }
     }
     ui.separator();
@@ -70,7 +66,7 @@ pub fn show_field_list(ui: &mut Ui, state: &mut SessionState, settings: &AppSett
 
                 let mut rich = RichText::new(line_text).monospace();
                 if is_in_selected_seg && !is_row_selected {
-                    rich = rich.color(Color32::from_rgb(130, 210, 255));
+                    rich = rich.color(palette.accent);
                 }
 
                 let resp = ui.selectable_label(is_row_selected, rich);

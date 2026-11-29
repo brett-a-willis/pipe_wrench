@@ -1849,7 +1849,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "hl7-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "csv",
  "encoding_rs",
@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "hl7-net"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2925,7 +2925,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
 name = "pipe_wrench"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "pipe_wrench_cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "csv",

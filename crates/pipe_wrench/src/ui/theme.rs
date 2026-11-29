@@ -13,18 +13,20 @@ use egui::{Color32, Context, CornerRadius, Frame, Margin, RichText, Stroke, Ui, 
 
 /// Unified single-line control height (`28.0 px`) across Filter bar and TCP/IP panel widgets.
 pub const CONTROL_HEIGHT: f32 = 28.0;
-/// Unified corner rounding (`6 px`) for buttons, inputs, dropdowns, and toggle pills.
-pub const CONTROL_CORNER_RADIUS: u8 = 6;
-/// Unified horizontal internal padding (`10.0 px`) for interactive controls.
-pub const CONTROL_PADDING_X: f32 = 10.0;
-/// Unified vertical internal padding (`5.0 px`) for interactive controls.
-pub const CONTROL_PADDING_Y: f32 = 5.0;
-/// Unified horizontal spacing (`8.0 px`) between controls in a row.
+/// Unified corner rounding (`4 px`) aligned to the 4px grid for buttons, inputs, dropdowns, and toggle pills.
+pub const CONTROL_CORNER_RADIUS: u8 = 4;
+/// Unified horizontal internal padding (`8.0 px`) for interactive controls.
+pub const CONTROL_PADDING_X: f32 = 8.0;
+/// Unified vertical internal padding (`4.0 px`) for interactive controls.
+pub const CONTROL_PADDING_Y: f32 = 4.0;
+/// Unified horizontal spacing (`8.0 px`) between related controls in a row.
 pub const ROW_SPACING_X: f32 = 8.0;
-/// Unified vertical spacing (`6.0 px`) between control rows.
-pub const ROW_SPACING_Y: f32 = 6.0;
+/// Unified vertical spacing (`4.0 px`) between control rows.
+pub const ROW_SPACING_Y: f32 = 4.0;
+/// Distinct functional group gap (`16.0 px`).
+pub const GROUP_GAP: f32 = 16.0;
 
-/// Apply unified `28.0 px` control height, padding, and row spacing metrics to a scoped `Ui`.
+/// Apply unified `28.0 px` control height, `8×4` padding, and `8×4` row spacing metrics to a scoped `Ui`.
 pub fn apply_unified_control_metrics(ui: &mut Ui) {
     let spacing = ui.spacing_mut();
     spacing.interact_size.y = CONTROL_HEIGHT;
@@ -34,16 +36,17 @@ pub fn apply_unified_control_metrics(ui: &mut Ui) {
 }
 
 /// Build a single-line [`egui::TextEdit`] normalized to [`CONTROL_HEIGHT`] (`28.0 px`) with
-/// consistent horizontal/vertical padding and vertical centering.
+/// monospace typography, `8×4` padding, and vertical centering.
 pub fn styled_singleline_text_edit<'a>(
     buf: &'a mut String,
     width: f32,
     hint: Option<&str>,
 ) -> egui::TextEdit<'a> {
     let mut edit = egui::TextEdit::singleline(buf)
+        .font(egui::TextStyle::Monospace)
         .desired_width(width)
         .min_size(egui::vec2(width, CONTROL_HEIGHT))
-        .margin(Margin::symmetric(8, 5))
+        .margin(Margin::symmetric(8, 4))
         .vertical_align(egui::Align::Center);
     if let Some(h) = hint {
         edit = edit.hint_text(h);
@@ -87,11 +90,11 @@ pub fn toggle_pill_button(
 pub struct ThemePalette {
     /// Whether this palette is for Dark mode (`true`) or Light mode (`false`).
     pub is_dark: bool,
-    /// Base application canvas background (`#141519` dark / `#F6F8FA` light).
+    /// Base application canvas background (`#141519` dark / `#FAFAFA` light).
     pub base_canvas: Color32,
-    /// Side / record panel surface (`#1A1C22` dark / `#FFFFFF` light).
+    /// Side / record panel surface (`#1A1C22` dark / `#F2F3F5` light).
     pub side_panel_bg: Color32,
-    /// Elevated toolbar / card surface (`#22252E` dark / `#EEF2F6` light).
+    /// Elevated toolbar / card surface (`#22252E` dark / `#E6E8EC` light).
     pub elevated_bg: Color32,
     /// Row hover / selection tint (`#2A3140` dark / `#DCE8F8` light).
     pub hover_selection_tint: Color32,
@@ -107,6 +110,34 @@ pub struct ThemePalette {
     pub accent_green: Color32,
     /// Destructive / delete action accent (`#EF4444` dark / `#DC2626` light, `D-29`).
     pub accent_red: Color32,
+    /// High-contrast warning accent (`#F59E0B` dark / `#B45309` light).
+    pub warning: Color32,
+    /// Secondary orange warning accent (`#FB923C` dark / `#C2410C` light).
+    pub accent_orange: Color32,
+    /// Warning banner fill (`#3B2B10` dark / `#FEF3C7` light).
+    pub warning_bg: Color32,
+    /// Warning banner border (`#D97706` dark / `#B45309` light).
+    pub warning_border: Color32,
+    /// Warning banner text (`#FDE68A` dark / `#78350F` light).
+    pub warning_text: Color32,
+    /// Primary commit button background (`#2563EB` dark / `#1D4ED8` light).
+    pub primary_btn_bg: Color32,
+    /// Primary commit button border (`#1D4ED8` dark / `#1E40AF` light).
+    pub primary_btn_border: Color32,
+    /// Primary commit button foreground (`#FFFFFF` both modes).
+    pub primary_btn_fg: Color32,
+    /// Search match highlight foreground (`#FFD746` dark / `#9A6700` light).
+    pub search_hit_fg: Color32,
+    /// Floating panel surface (`#161B22` dark / `#FAFAFA` light).
+    pub floating_bg: Color32,
+    /// Floating panel drop shadow.
+    pub floating_shadow: Color32,
+    /// Active toggle chip fill (`#1F4E79` dark / `#DBEAFE` light).
+    pub toggle_active_bg: Color32,
+    /// Active toggle chip foreground (`#FFFFFF` dark / `#1D4ED8` light).
+    pub toggle_active_fg: Color32,
+    /// Secondary metadata count text (`#A6B1C4` dark / `#57606A` light).
+    pub count_text: Color32,
 }
 
 impl ThemePalette {
@@ -123,14 +154,28 @@ impl ThemePalette {
         accent: Color32::from_rgb(0x38, 0xBD, 0xF8),
         accent_green: Color32::from_rgb(0x22, 0xC5, 0x5E),
         accent_red: Color32::from_rgb(0xEF, 0x44, 0x44),
+        warning: Color32::from_rgb(0xF5, 0x9E, 0x0B),
+        accent_orange: Color32::from_rgb(0xFB, 0x92, 0x3C),
+        warning_bg: Color32::from_rgb(0x3B, 0x2B, 0x10),
+        warning_border: Color32::from_rgb(0xD9, 0x77, 0x06),
+        warning_text: Color32::from_rgb(0xFD, 0xE6, 0x8A),
+        primary_btn_bg: Color32::from_rgb(0x25, 0x63, 0xEB),
+        primary_btn_border: Color32::from_rgb(0x1D, 0x4E, 0xD8),
+        primary_btn_fg: Color32::WHITE,
+        search_hit_fg: Color32::from_rgb(0xFF, 0xD7, 0x46),
+        floating_bg: Color32::from_rgb(0x16, 0x1B, 0x22),
+        floating_shadow: Color32::from_black_alpha(110),
+        toggle_active_bg: Color32::from_rgb(0x1F, 0x4E, 0x79),
+        toggle_active_fg: Color32::WHITE,
+        count_text: Color32::from_rgb(0xA6, 0xB1, 0xC4),
     };
 
-    /// Light Modern palette (`#F6F8FA` canvas, `#0284C7` accent).
+    /// Light Modern palette (`#FAFAFA` canvas, `#F2F3F5` surface, `#E6E8EC` elevated, `#0284C7` accent).
     pub const LIGHT: Self = Self {
         is_dark: false,
-        base_canvas: Color32::from_rgb(0xF6, 0xF8, 0xFA),
-        side_panel_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-        elevated_bg: Color32::from_rgb(0xEE, 0xF2, 0xF6),
+        base_canvas: Color32::from_rgb(0xFA, 0xFA, 0xFA),
+        side_panel_bg: Color32::from_rgb(0xF2, 0xF3, 0xF5),
+        elevated_bg: Color32::from_rgb(0xE6, 0xE8, 0xEC),
         hover_selection_tint: Color32::from_rgb(0xDC, 0xE8, 0xF8),
         divider: Color32::from_rgb(0xD0, 0xD7, 0xDE),
         primary_text: Color32::from_rgb(0x1F, 0x23, 0x28),
@@ -138,9 +183,83 @@ impl ThemePalette {
         accent: Color32::from_rgb(0x02, 0x84, 0xC7),
         accent_green: Color32::from_rgb(0x16, 0xA3, 0x4A),
         accent_red: Color32::from_rgb(0xDC, 0x26, 0x26),
+        warning: Color32::from_rgb(0xB4, 0x53, 0x09),
+        accent_orange: Color32::from_rgb(0xC2, 0x41, 0x0C),
+        warning_bg: Color32::from_rgb(0xFE, 0xF3, 0xC7),
+        warning_border: Color32::from_rgb(0xB4, 0x53, 0x09),
+        warning_text: Color32::from_rgb(0x78, 0x35, 0x0F),
+        primary_btn_bg: Color32::from_rgb(0x1D, 0x4E, 0xD8),
+        primary_btn_border: Color32::from_rgb(0x1E, 0x40, 0xAF),
+        primary_btn_fg: Color32::WHITE,
+        search_hit_fg: Color32::from_rgb(0x9A, 0x67, 0x00),
+        floating_bg: Color32::from_rgb(0xFA, 0xFA, 0xFA),
+        floating_shadow: Color32::from_black_alpha(38),
+        toggle_active_bg: Color32::from_rgb(0xDB, 0xEA, 0xFE),
+        toggle_active_fg: Color32::from_rgb(0x1D, 0x4E, 0xD8),
+        count_text: Color32::from_rgb(0x57, 0x60, 0x6A),
     };
 
     /// Resolve the active [`ThemePalette`] from `egui::Visuals`.
+    pub fn for_visuals(visuals: &Visuals) -> Self {
+        if visuals.dark_mode {
+            Self::DARK
+        } else {
+            Self::LIGHT
+        }
+    }
+}
+
+/// Adaptive Dark & Light diff palette for side-by-side message comparison (`compare_modal`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffPalette {
+    /// Background for modified rows.
+    pub mod_row_bg: Color32,
+    /// Background for deleted rows.
+    pub del_row_bg: Color32,
+    /// Background for added rows.
+    pub add_row_bg: Color32,
+    /// Background for blank/placeholder rows.
+    pub blank_row_bg: Color32,
+    /// Inline character-level deletion highlight fill.
+    pub del_char_bg: Color32,
+    /// Inline character-level addition highlight fill.
+    pub add_char_bg: Color32,
+    /// Accent color for modified indicators.
+    pub mod_accent: Color32,
+    /// Accent color for deleted indicators.
+    pub del_accent: Color32,
+    /// Accent color for added indicators.
+    pub add_accent: Color32,
+}
+
+impl DiffPalette {
+    /// Dark mode diff tokens.
+    pub const DARK: Self = Self {
+        mod_row_bg: Color32::from_rgb(0x2F, 0x26, 0x12),
+        del_row_bg: Color32::from_rgb(0x36, 0x1A, 0x1E),
+        add_row_bg: Color32::from_rgb(0x16, 0x31, 0x20),
+        blank_row_bg: Color32::from_rgb(0x21, 0x25, 0x2B),
+        del_char_bg: Color32::from_rgb(0x8E, 0x24, 0x2E),
+        add_char_bg: Color32::from_rgb(0x1D, 0x6F, 0x3B),
+        mod_accent: Color32::from_rgb(0xF2, 0xCC, 0x60),
+        del_accent: Color32::from_rgb(0xF8, 0x71, 0x71),
+        add_accent: Color32::from_rgb(0x4A, 0xDE, 0x80),
+    };
+
+    /// Light mode diff tokens.
+    pub const LIGHT: Self = Self {
+        mod_row_bg: Color32::from_rgb(0xFF, 0xF8, 0xDC),
+        del_row_bg: Color32::from_rgb(0xFF, 0xEB, 0xEE),
+        add_row_bg: Color32::from_rgb(0xE8, 0xF5, 0xE9),
+        blank_row_bg: Color32::from_rgb(0xEE, 0xF0, 0xF3),
+        del_char_bg: Color32::from_rgb(0xFF, 0xB3, 0xBA),
+        add_char_bg: Color32::from_rgb(0xA5, 0xD6, 0xA7),
+        mod_accent: Color32::from_rgb(0x9A, 0x67, 0x00),
+        del_accent: Color32::from_rgb(0xC5, 0x30, 0x30),
+        add_accent: Color32::from_rgb(0x1B, 0x7F, 0x37),
+    };
+
+    /// Resolve the active [`DiffPalette`] from `egui::Visuals`.
     pub fn for_visuals(visuals: &Visuals) -> Self {
         if visuals.dark_mode {
             Self::DARK
@@ -206,10 +325,10 @@ impl EditorPalette {
         control_char_bg: Color32::from_rgb(0x2B, 0x30, 0x3B),
     };
 
-    /// Light theme editor palette (`#FFFFFF` background, WCAG-AA high-contrast tokens).
+    /// Light theme editor palette (`#FAFAFA` crisp off-white background, WCAG-AA high-contrast tokens).
     pub const LIGHT_PLUS: Self = Self {
         is_dark: false,
-        background: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+        background: Color32::from_rgb(0xFA, 0xFA, 0xFA),
         border: Color32::from_rgb(0xD0, 0xD7, 0xDE),
         text_fg: Color32::from_rgb(0x1F, 0x23, 0x28),
         selection_bg: Color32::from_rgb(0xAD, 0xD6, 0xFF),
@@ -452,13 +571,13 @@ pub fn ack_code_pill_colors(code: &str, is_dark: bool) -> PillBadgeColors {
     }
 }
 
-/// Render a rounded scannable pill badge with `4px` corner rounding and `1px` border (`D-26`).
+/// Render a rounded scannable pill badge with `4px` corner rounding, `8×4` padding, and `1px` border (`D-26`).
 pub fn render_pill_badge(ui: &mut Ui, label: &str, colors: PillBadgeColors) -> egui::Response {
     Frame::NONE
         .fill(colors.bg)
         .stroke(Stroke::new(1.0_f32, colors.border))
         .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(6, 2))
+        .inner_margin(Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.add(
                 egui::Label::new(
@@ -566,12 +685,27 @@ pub fn apply_design_system(ctx: &Context, dark_mode_pref: Option<bool>) {
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals;
 
-    // Spacing, Rounding & Typography (D-26):
-    // item_spacing = [8.0, 6.0], button_padding = [10.0, 5.0], interact_size.y = 26.0
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(10.0, 5.0);
-    style.spacing.interact_size.y = 26.0;
-    style.spacing.window_margin = Margin::same(10);
+    // Spacing, Rounding & Typography (Strict 4px grid + restrained 11/13/15px scale):
+    style.spacing.item_spacing = egui::vec2(ROW_SPACING_X, ROW_SPACING_Y);
+    style.spacing.button_padding = egui::vec2(CONTROL_PADDING_X, CONTROL_PADDING_Y);
+    style.spacing.interact_size.y = CONTROL_HEIGHT;
+    style.spacing.window_margin = Margin::same(12);
+
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(11.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(13.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Monospace, egui::FontId::monospace(13.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, egui::FontId::proportional(15.0));
 
     let _ = palette;
     ctx.set_style(style);
@@ -599,14 +733,14 @@ pub fn build_visuals(is_dark: bool) -> Visuals {
     v.hyperlink_color = palette.accent;
 
     v.window_corner_radius = CornerRadius::same(8);
-    v.menu_corner_radius = CornerRadius::same(6);
+    v.menu_corner_radius = CornerRadius::same(4);
     v.window_stroke = Stroke::new(1.0_f32, palette.divider);
 
     v.selection.bg_fill = palette.hover_selection_tint;
     v.selection.stroke = Stroke::new(1.0_f32, palette.accent);
 
-    // 6px rounding on buttons/inputs, hair-thin 1px dividers
-    let btn_radius = CornerRadius::same(6);
+    // 4px rounding on buttons/inputs, hair-thin 1px dividers
+    let btn_radius = CornerRadius::same(CONTROL_CORNER_RADIUS);
     v.widgets.noninteractive.bg_fill = palette.base_canvas;
     v.widgets.noninteractive.weak_bg_fill = palette.side_panel_bg;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, palette.divider);

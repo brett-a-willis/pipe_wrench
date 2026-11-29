@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, FontId, ScrollArea, TextEdit, Ui};
+use egui::{FontId, ScrollArea, TextEdit, Ui};
 
 use crate::state::SessionState;
 
@@ -92,16 +92,17 @@ fn build_highlighted_layout_job(
         color: base_color,
         ..Default::default()
     };
+    let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
     let seg_fmt = TextFormat {
         font_id: font_id.clone(),
         color: base_color,
-        background: Color32::from_rgba_unmultiplied(60, 110, 170, 55),
+        background: palette.hover_selection_tint,
         ..Default::default()
     };
     let field_fmt = TextFormat {
         font_id,
-        color: Color32::WHITE,
-        background: Color32::from_rgb(200, 110, 20),
+        color: palette.primary_btn_fg,
+        background: palette.warning,
         ..Default::default()
     };
 

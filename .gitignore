@@ -1,8 +1,13 @@
 /target
 *.exe
 *.pdb
+
 # local/editor
 .vscode/
 .idea/
+
 # never commit real data
 *.local.*
+
+# local AI agent files
+.agents/

@@ -71,6 +71,16 @@ pub enum IconKind {
     ChevronRight,
     /// Downward disclosure chevron (`v`).
     ChevronDown,
+    /// Upward chevron (`^` for sort ascending).
+    ChevronUp,
+    /// Skip to first item (`|<`).
+    First,
+    /// Previous item (`<`).
+    Prev,
+    /// Next item (`>`).
+    Next,
+    /// Skip to last item (`>|`).
+    Last,
     /// Three horizontal menu/filter lines (`≡`).
     MenuLines,
     /// Crisp diagonal cross (`×` for Close / Clear).
@@ -396,6 +406,28 @@ pub fn paint_icon(
             let pts = vec![p(-4.0, -2.0), p(0.0, 2.4), p(4.0, -2.0)];
             painter.add(egui::Shape::line(pts, stroke));
         }
+        IconKind::ChevronUp => {
+            let pts = vec![p(-4.0, 2.0), p(0.0, -2.4), p(4.0, 2.0)];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        IconKind::First => {
+            painter.line_segment([p(-4.2, -4.4), p(-4.2, 4.4)], stroke);
+            let pts = vec![p(3.4, -4.0), p(-1.4, 0.0), p(3.4, 4.0)];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        IconKind::Prev => {
+            let pts = vec![p(2.2, -4.0), p(-2.4, 0.0), p(2.2, 4.0)];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        IconKind::Next => {
+            let pts = vec![p(-2.2, -4.0), p(2.4, 0.0), p(-2.2, 4.0)];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        IconKind::Last => {
+            let pts = vec![p(-3.4, -4.0), p(1.4, 0.0), p(-3.4, 4.0)];
+            painter.add(egui::Shape::line(pts, stroke));
+            painter.line_segment([p(4.2, -4.4), p(4.2, 4.4)], stroke);
+        }
         IconKind::MenuLines => {
             for dy in [-3.6_f32, 0.0, 3.6] {
                 painter.line_segment([p(-4.8, dy), p(4.8, dy)], stroke);
@@ -513,11 +545,11 @@ const MENU_LEFT_PAD: f32 = 8.0;
 /// Logical width/height of menu vector icons.
 const MENU_ICON_SIZE: f32 = 14.0;
 /// Dedicated horizontal gutter reserved for the vector icon + spacing before the label text.
-pub const ICON_GUTTER_WIDTH: f32 = 22.0;
+pub const ICON_GUTTER_WIDTH: f32 = 24.0;
 /// Minimum horizontal clearance between the label and the right-aligned shortcut hint.
-const MENU_SHORTCUT_GAP: f32 = 20.0;
+const MENU_SHORTCUT_GAP: f32 = 16.0;
 /// Right padding inside a menu row.
-const MENU_RIGHT_PAD: f32 = 10.0;
+const MENU_RIGHT_PAD: f32 = 8.0;
 
 /// Render a full-width menu item button with a dedicated 14×14 pixel-snapped vector icon gutter
 /// on the left (zero icon/text overlap) and an optional right-aligned keyboard shortcut hint.
@@ -632,9 +664,9 @@ pub fn icon_submenu_button(
 ) {
     ui.add_enabled_ui(enabled, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
             let (icon_rect, _) = ui.allocate_exact_size(
-                vec2(MENU_LEFT_PAD + ICON_GUTTER_WIDTH - 4.0, 22.0),
+                vec2(MENU_LEFT_PAD + ICON_GUTTER_WIDTH - 4.0, 24.0),
                 Sense::hover(),
             );
             let fg = if enabled {
@@ -682,7 +714,7 @@ pub fn icon_button(
     } else {
         ui.visuals().widgets.inactive.bg_fill
     };
-    let icon_size = (min_size.y - 8.0).clamp(11.0, MENU_ICON_SIZE);
+    let icon_size = ICON_SIZE_INLINE;
     paint_icon(
         ui.painter(),
         icon,
@@ -703,7 +735,7 @@ pub fn icon_menu_checkbox(
     active_accent: Option<Color32>,
 ) -> Response {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = 4.0;
         let mut resp = ui.checkbox(checked, "");
         let (icon_rect, icon_resp) =
             ui.allocate_exact_size(vec2(MENU_ICON_SIZE, MENU_ICON_SIZE), Sense::click());
@@ -750,7 +782,7 @@ pub fn icon_labeled_button(
         .layout_no_wrap(label.to_string(), font_id, text_color);
     let left_pad = 8.0_f32;
     let gutter = 20.0_f32;
-    let right_pad = 10.0_f32;
+    let right_pad = 8.0_f32;
     let desired = vec2(
         left_pad + gutter + label_galley.size().x + right_pad,
         (label_galley.size().y + 8.0)
@@ -809,7 +841,7 @@ pub fn icon_toggle_labeled_button(
         .layout_no_wrap(label.to_string(), font_id, text_color);
     let left_pad = 8.0_f32;
     let gutter = 20.0_f32;
-    let right_pad = 10.0_f32;
+    let right_pad = 8.0_f32;
     let desired = vec2(
         left_pad + gutter + label_galley.size().x + right_pad,
         (label_galley.size().y + 8.0)

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
-use egui::{Color32, Context, RichText, Sense, Ui, Window};
+use egui::{Context, RichText, Sense, Ui, Window};
 use egui_extras::{Column, TableBuilder};
 use hl7_core::{
     scan_directory, DirectoryScanConfig, DirectoryScanReport, FieldAddress, FileScanResult,
@@ -372,8 +372,9 @@ pub fn show_directory_scan_window(ctx: &Context, state: &mut SessionState, setti
                         .desired_width(90.0),
                 );
                 if !state.scan_window.custom_group_by_address.trim().is_empty() {
+                    let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
                     ui.colored_label(
-                        Color32::from_rgb(230, 160, 40),
+                        palette.warning,
                         "(Cost warning: scans beyond MSH)",
                     );
                 }
@@ -468,7 +469,8 @@ pub fn show_directory_scan_window(ctx: &Context, state: &mut SessionState, setti
             });
 
             if let Some(ref msg) = state.scan_window.status_or_error {
-                ui.colored_label(Color32::LIGHT_YELLOW, msg);
+                let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
+                ui.colored_label(palette.warning, msg);
             }
 
             ui.separator();
@@ -563,18 +565,16 @@ fn show_scan_files_table(
                 ("Status", ScanSortColumn::Status),
             ] {
                 h.col(|ui| {
-                    let marker = if sw.sort_column == col {
-                        match sw.sort_direction {
-                            SortDirection::Ascending => " ▲",
-                            SortDirection::Descending => " ▼",
-                        }
+                    let sort_icon = (sw.sort_column == col).then(|| match sw.sort_direction {
+                        SortDirection::Ascending => crate::ui::icons::IconKind::ChevronUp,
+                        SortDirection::Descending => crate::ui::icons::IconKind::ChevronDown,
+                    });
+                    let clicked = if let Some(icon) = sort_icon {
+                        crate::ui::icons::icon_labeled_button(ui, icon, label, true, None).clicked()
                     } else {
-                        ""
+                        ui.button(RichText::new(label).strong()).clicked()
                     };
-                    if ui
-                        .button(RichText::new(format!("{label}{marker}")).strong())
-                        .clicked()
-                    {
+                    if clicked {
                         *sort_clicked = Some(col);
                     }
                 });
@@ -631,13 +631,16 @@ fn show_scan_files_table(
                             m.declared_bts1, m.actual_count
                         );
                     }
+                    let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
                     let color = match f.status {
-                        FileScanStatus::Ok => Color32::LIGHT_GREEN,
+                        FileScanStatus::Ok => palette.accent_green,
                         FileScanStatus::BatchCountMismatch | FileScanStatus::Unreadable(_) => {
-                            Color32::LIGHT_RED
+                            palette.accent_red
                         }
-                        FileScanStatus::ContainsNonHl7Data => Color32::from_rgb(230, 170, 50),
-                        FileScanStatus::NoHl7Found | FileScanStatus::Skipped(_) => Color32::GRAY,
+                        FileScanStatus::ContainsNonHl7Data => palette.warning,
+                        FileScanStatus::NoHl7Found | FileScanStatus::Skipped(_) => {
+                            palette.muted_text
+                        }
                     };
                     let r = ui.add(
                         egui::Label::new(RichText::new(label).color(color)).sense(Sense::click()),

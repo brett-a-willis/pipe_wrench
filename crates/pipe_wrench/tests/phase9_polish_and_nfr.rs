@@ -299,7 +299,7 @@ fn dual_dark_light_theme_record_navigation_jump_and_upgraded_search() {
     );
     assert_eq!(
         light_theme.base_canvas,
-        egui::Color32::from_rgb(0xF6, 0xF8, 0xFA)
+        egui::Color32::from_rgb(0xFA, 0xFA, 0xFA)
     );
     assert_ne!(dark_theme.accent, light_theme.accent);
 
@@ -311,7 +311,7 @@ fn dual_dark_light_theme_record_navigation_jump_and_upgraded_search() {
     );
     assert_eq!(
         light_ed.background,
-        egui::Color32::from_rgb(0xFF, 0xFF, 0xFF)
+        egui::Color32::from_rgb(0xFA, 0xFA, 0xFA)
     );
     assert_ne!(dark_ed.text_fg, light_ed.text_fg);
     assert_ne!(

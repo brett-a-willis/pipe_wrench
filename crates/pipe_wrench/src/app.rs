@@ -379,6 +379,12 @@ impl PipeWrenchApp {
             self.state.about_open = false;
         } else if self.state.search_bar_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.state.close_find_replace_panel();
+        } else if (self.state.has_active_filter() || self.state.filtered_record_indices.is_some())
+            && !self.state.record_jump_active
+            && !ctx.wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
+            self.state.clear_filter(&self.settings);
         }
 
         // Global Ctrl+C copy & Ctrl+V paste of raw HL7 record(s) when focus is NOT inside a TextEdit (D-29).
@@ -1131,34 +1137,18 @@ impl PipeWrenchApp {
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_max_width(490.0);
-                    let amber_bg = if palette.is_dark {
-                        egui::Color32::from_rgb(0x3B, 0x2B, 0x10)
-                    } else {
-                        egui::Color32::from_rgb(0xFE, 0xF3, 0xC7)
-                    };
-                    let amber_border = if palette.is_dark {
-                        egui::Color32::from_rgb(0xD9, 0x77, 0x06)
-                    } else {
-                        egui::Color32::from_rgb(0xB4, 0x53, 0x09)
-                    };
-                    let amber_fg = if palette.is_dark {
-                        egui::Color32::from_rgb(0xFD, 0xE6, 0x8A)
-                    } else {
-                        egui::Color32::from_rgb(0x78, 0x35, 0x0F)
-                    };
-
                     egui::Frame::NONE
-                        .fill(amber_bg)
-                        .stroke(egui::Stroke::new(1.0_f32, amber_border))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .fill(palette.warning_bg)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.warning_border))
+                        .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                        .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(
                                     "The selected file(s) are projected to exceed this system's safe in-memory load budget.",
                                 )
                                 .strong()
-                                .color(amber_fg),
+                                .color(palette.warning_text),
                             );
                         });
 
@@ -1180,7 +1170,7 @@ impl PipeWrenchApp {
                                 egui::RichText::new(format_memory_bytes(dlg.estimated_heap_bytes))
                                     .monospace()
                                     .strong()
-                                    .color(amber_border),
+                                    .color(palette.warning),
                             );
                             ui.end_row();
 
@@ -1205,23 +1195,20 @@ impl PipeWrenchApp {
                         let primary_btn = egui::Button::new(
                             egui::RichText::new(primary_label)
                                 .strong()
-                                .color(egui::Color32::WHITE),
+                                .color(palette.primary_btn_fg),
                         )
-                        .fill(egui::Color32::from_rgb(37, 99, 235))
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            egui::Color32::from_rgb(29, 78, 216),
-                        ))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .min_size(egui::vec2(210.0, 28.0));
+                        .fill(palette.primary_btn_bg)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.primary_btn_border))
+                        .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                        .min_size(egui::vec2(210.0, CONTROL_HEIGHT));
                         if ui.add(primary_btn).clicked() {
                             load_subset = true;
                         }
                         if ui
                             .add(
                                 egui::Button::new("Load All Anyway")
-                                    .corner_radius(egui::CornerRadius::same(6))
-                                    .min_size(egui::vec2(115.0, 28.0)),
+                                    .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                                    .min_size(egui::vec2(115.0, CONTROL_HEIGHT)),
                             )
                             .clicked()
                         {
@@ -1230,8 +1217,8 @@ impl PipeWrenchApp {
                         if ui
                             .add(
                                 egui::Button::new("Cancel")
-                                    .corner_radius(egui::CornerRadius::same(6))
-                                    .min_size(egui::vec2(72.0, 28.0)),
+                                    .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                                    .min_size(egui::vec2(72.0, CONTROL_HEIGHT)),
                             )
                             .clicked()
                         {
@@ -1430,7 +1417,7 @@ impl PipeWrenchApp {
                         }
                     });
                     if let Some(ref err) = self.state.preferences_error {
-                        ui.colored_label(egui::Color32::LIGHT_RED, err);
+                        ui.colored_label(ThemePalette::for_visuals(ui.visuals()).accent_red, err);
                     }
                     let patterns = self.settings.file_filter_patterns.clone();
                     for (idx, pat) in patterns.iter().enumerate() {
@@ -1580,15 +1567,10 @@ impl PipeWrenchApp {
                     )
                 })
                 .clone();
-            let trademark_color = if palette.is_dark {
-                egui::Color32::from_rgb(0xB0, 0xB7, 0xC3)
-            } else {
-                egui::Color32::from_rgb(0x4B, 0x55, 0x63)
-            };
             let version_pill_bg = palette.accent.gamma_multiply(0.16);
             let version_pill_border = palette.accent.gamma_multiply(0.55);
             let window_frame =
-                egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(18));
+                egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(16));
 
             let mut open = self.state.about_open;
             let mut close_clicked = false;
@@ -1615,7 +1597,7 @@ impl PipeWrenchApp {
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 ui.label(
                                     egui::RichText::new("pipe_wrench")
-                                        .size(19.0)
+                                        .size(15.0)
                                         .strong()
                                         .color(palette.primary_text),
                                 );
@@ -1623,14 +1605,14 @@ impl PipeWrenchApp {
                                     .fill(version_pill_bg)
                                     .stroke(egui::Stroke::new(1.0_f32, version_pill_border))
                                     .corner_radius(egui::CornerRadius::same(4))
-                                    .inner_margin(egui::Margin::symmetric(6, 2))
+                                    .inner_margin(egui::Margin::symmetric(8, 4))
                                     .show(ui, |ui| {
                                         ui.label(
                                             egui::RichText::new(concat!(
                                                 "v",
                                                 env!("CARGO_PKG_VERSION")
                                             ))
-                                            .size(13.0)
+                                            .size(11.0)
                                             .monospace()
                                             .strong()
                                             .color(palette.accent),
@@ -1642,7 +1624,7 @@ impl PipeWrenchApp {
                                     egui::RichText::new(
                                         "Desktop and CLI workbench for HL7® v2 interface troubleshooting and conversion.",
                                     )
-                                    .size(14.0)
+                                    .size(13.0)
                                     .color(palette.primary_text),
                                 )
                                 .wrap(),
@@ -1650,23 +1632,23 @@ impl PipeWrenchApp {
                         });
                     });
 
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().item_spacing.x = 8.0;
                         ui.label(
                             egui::RichText::new("Repository:")
-                                .size(13.5)
+                                .size(13.0)
                                 .strong()
                                 .color(palette.primary_text),
                         );
                         ui.hyperlink_to(
                             egui::RichText::new("https://github.com/brett-a-willis/pipe_wrench")
-                                .size(13.5),
+                                .size(13.0),
                             "https://github.com/brett-a-willis/pipe_wrench",
                         );
                     });
 
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     ui.separator();
                     ui.add_space(8.0);
 
@@ -1675,7 +1657,7 @@ impl PipeWrenchApp {
                             egui::RichText::new(
                                 "Copyright (c) 2026 Brett Willis — Licensed under the MIT License. Provided \"AS IS\", without warranty of any kind.",
                             )
-                            .size(13.5)
+                            .size(13.0)
                             .color(palette.primary_text),
                         )
                         .wrap(),
@@ -1686,14 +1668,14 @@ impl PipeWrenchApp {
                             egui::RichText::new(
                                 "HL7® and Health Level Seven® are registered trademarks of Health Level Seven International. pipe_wrench is an independent utility and is not affiliated with, endorsed, or sponsored by Health Level Seven International.",
                             )
-                            .size(12.5)
-                            .line_height(Some(18.0))
-                            .color(trademark_color),
+                            .size(11.0)
+                            .line_height(Some(16.0))
+                            .color(palette.muted_text),
                         )
                         .wrap(),
                     );
 
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     ui.separator();
                     ui.add_space(8.0);
 
@@ -1701,10 +1683,6 @@ impl PipeWrenchApp {
                         egui::vec2(ui.available_width(), crate::ui::theme::CONTROL_HEIGHT),
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            ui.style_mut().text_styles.insert(
-                                egui::TextStyle::Button,
-                                egui::FontId::proportional(13.5),
-                            );
                             if icon_labeled_button(ui, IconKind::Close, "Close", true, None)
                                 .on_hover_text("Close About dialog (Esc)")
                                 .clicked()
@@ -1741,7 +1719,7 @@ impl PipeWrenchApp {
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     let palette = ThemePalette::for_visuals(ui.visuals());
-                    let is_dark = palette.is_dark;
+                    let _is_dark = palette.is_dark;
                     match dlg.mode {
                         crate::state::ScrubPhiMode::ExportSynthetic => {
                             ui.label(
@@ -1969,9 +1947,7 @@ impl PipeWrenchApp {
                                                                     palette.accent_red
                                                                 }
                                                                 hl7_core::CustomPhiMode::Mask => {
-                                                                    egui::Color32::from_rgb(
-                                                                        0xD9, 0x77, 0x06,
-                                                                    )
+                                                                    palette.warning
                                                                 }
                                                             };
                                                             ui.label(
@@ -2020,44 +1996,29 @@ impl PipeWrenchApp {
                             }
                         });
 
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
 
                     // Mandatory best-effort PHI de-identification warning callout
-                    let (warn_bg, warn_border, warn_title_fg, warn_body_fg) = if is_dark {
-                        (
-                            egui::Color32::from_rgb(0x33, 0x26, 0x0C),
-                            egui::Color32::from_rgb(0xD2, 0x99, 0x22),
-                            egui::Color32::from_rgb(0xF2, 0xCC, 0x60),
-                            egui::Color32::from_rgb(0xE6, 0xDC, 0xC6),
-                        )
-                    } else {
-                        (
-                            egui::Color32::from_rgb(0xFF, 0xF8, 0xC5),
-                            egui::Color32::from_rgb(0xBF, 0x87, 0x00),
-                            egui::Color32::from_rgb(0x7D, 0x4E, 0x00),
-                            egui::Color32::from_rgb(0x3B, 0x2E, 0x00),
-                        )
-                    };
                     egui::Frame::NONE
-                        .fill(warn_bg)
-                        .stroke(egui::Stroke::new(1.25_f32, warn_border))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .fill(palette.warning_bg)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.warning_border))
+                        .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                        .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(
                                 egui::RichText::new(hl7_core::PHI_SCRUB_DISCLAIMER_HEADING)
                                     .strong()
-                                    .color(warn_title_fg),
+                                    .color(palette.warning_text),
                             );
-                            ui.add_space(2.0);
+                            ui.add_space(4.0);
                             ui.label(
                                 egui::RichText::new(hl7_core::PHI_SCRUB_DISCLAIMER_BODY)
-                                    .color(warn_body_fg),
+                                    .color(palette.warning_text),
                             );
                         });
 
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         let action_label = match dlg.mode {
                             crate::state::ScrubPhiMode::ExportSynthetic => "Export Synthetic...",
@@ -2066,22 +2027,19 @@ impl PipeWrenchApp {
                         let primary_btn = egui::Button::new(
                             egui::RichText::new(action_label)
                                 .strong()
-                                .color(egui::Color32::WHITE),
+                                .color(palette.primary_btn_fg),
                         )
-                        .fill(egui::Color32::from_rgb(37, 99, 235))
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            egui::Color32::from_rgb(29, 78, 216),
-                        ))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .min_size(egui::vec2(150.0, 28.0));
+                        .fill(palette.primary_btn_bg)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.primary_btn_border))
+                        .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                        .min_size(egui::vec2(150.0, CONTROL_HEIGHT));
                         if ui.add(primary_btn).clicked() {
                             run_action = true;
                         }
                         ui.add_space(4.0);
                         let cancel_btn = egui::Button::new("Cancel")
-                            .corner_radius(egui::CornerRadius::same(6))
-                            .min_size(egui::vec2(72.0, 28.0));
+                            .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                            .min_size(egui::vec2(72.0, CONTROL_HEIGHT));
                         if ui.add(cancel_btn).clicked() {
                             close_dialog = true;
                         }
@@ -2154,7 +2112,7 @@ impl PipeWrenchApp {
     fn show_icon_toolbar(&mut self, ui: &mut egui::Ui, ctx: &Context) {
         let palette = ThemePalette::for_visuals(ui.visuals());
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing.x = 8.0;
 
             if icon_labeled_button(ui, IconKind::Open, "Open", true, None)
                 .on_hover_text("Open HL7 file(s) (Ctrl+O)")
@@ -2436,8 +2394,9 @@ impl PipeWrenchApp {
                 {
                     self.state.apply_filter(&self.settings);
                 }
+                ui.separator();
                 if icon_labeled_button(ui, IconKind::Close, "Clear", true, None)
-                    .on_hover_text("Clear all active filters")
+                    .on_hover_text("Clear all active filters (Esc)")
                     .clicked()
                 {
                     self.state.clear_filter(&self.settings);
@@ -2466,6 +2425,7 @@ impl PipeWrenchApp {
                     {
                         export_filtered_clicked = true;
                     }
+                    ui.separator();
                     let can_prune = match_count < total_count;
                     if icon_labeled_button(
                         ui,
@@ -2483,12 +2443,12 @@ impl PipeWrenchApp {
                     }
                 }
                 if let Some(ref err) = self.state.filter_error {
-                    ui.colored_label(egui::Color32::LIGHT_RED, err);
+                    ui.colored_label(ThemePalette::for_visuals(ui.visuals()).accent_red, err);
                 }
             });
 
             if !self.state.active_filters.is_empty() {
-                ui.add_space(2.0);
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.weak("Match:");
                     if toggle_pill_button(
@@ -2529,11 +2489,11 @@ impl PipeWrenchApp {
                             .fill(palette.elevated_bg)
                             .stroke(egui::Stroke::new(1.0_f32, palette.accent))
                             .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
-                            .inner_margin(egui::Margin::symmetric(8, 3))
+                            .inner_margin(egui::Margin::symmetric(8, 4))
                             .show(ui, |ui| {
                                 ui.set_min_height(CONTROL_HEIGHT - 8.0);
                                 ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.spacing_mut().item_spacing.x = 8.0;
                                     ui.label(
                                         egui::RichText::new(format!("{}{}", rule.query, flags))
                                             .monospace()
@@ -2544,7 +2504,7 @@ impl PipeWrenchApp {
                                         IconKind::Close,
                                         true,
                                         None,
-                                        egui::vec2(20.0, 20.0),
+                                        egui::vec2(24.0, 24.0),
                                         "Remove this filter rule",
                                     )
                                     .clicked()
@@ -2558,12 +2518,12 @@ impl PipeWrenchApp {
             }
 
             if self.state.filter_help_open {
-                ui.add_space(2.0);
+                ui.add_space(4.0);
                 egui::Frame::NONE
                     .fill(palette.elevated_bg)
                     .stroke(egui::Stroke::new(1.0_f32, palette.divider))
                     .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
-                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .inner_margin(egui::Margin::symmetric(8, 8))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.strong("Filter Syntax:");
@@ -2647,38 +2607,22 @@ impl PipeWrenchApp {
             .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 28.0))
             .show(ctx, |ui| {
                 let frame_bg = palette.elevated_bg;
-                let input_bg = if palette.is_dark {
-                    egui::Color32::from_rgb(0x16, 0x1B, 0x22)
-                } else {
-                    egui::Color32::WHITE
-                };
-                let pill_active_bg = if palette.is_dark {
-                    egui::Color32::from_rgb(0x1F, 0x4E, 0x79)
-                } else {
-                    egui::Color32::from_rgb(0xDB, 0xEA, 0xFE)
-                };
-                let pill_active_fg = if palette.is_dark {
-                    egui::Color32::WHITE
-                } else {
-                    egui::Color32::from_rgb(0x1D, 0x4E, 0xD8)
-                };
-                let no_results_red = if palette.is_dark {
-                    egui::Color32::from_rgb(0xF8, 0x71, 0x71)
-                } else {
-                    egui::Color32::from_rgb(0xC5, 0x30, 0x30)
-                };
+                let input_bg = palette.floating_bg;
+                let pill_active_bg = palette.toggle_active_bg;
+                let pill_active_fg = palette.toggle_active_fg;
+                let no_results_red = palette.accent_red;
 
                 egui::Frame::NONE
                     .fill(frame_bg)
                     .stroke(egui::Stroke::new(1.0_f32, palette.divider))
-                    .corner_radius(egui::CornerRadius::same(6))
+                    .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 4],
                         blur: 12,
                         spread: 0,
-                        color: egui::Color32::from_black_alpha(if palette.is_dark { 110 } else { 38 }),
+                        color: palette.floating_shadow,
                     })
-                    .inner_margin(egui::Margin::symmetric(6, 5))
+                    .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         ui.set_width(INNER_W);
                         ui.horizontal_top(|ui| {
@@ -2873,7 +2817,7 @@ impl PipeWrenchApp {
                                                                     egui::StrokeKind::Inside,
                                                                 );
                                                             }
-                                                            let font = egui::FontId::monospace(10.5);
+                                                            let font = egui::FontId::monospace(11.0);
                                                             let galley = ui.painter().layout_no_wrap(
                                                                 label.to_string(),
                                                                 font,
@@ -3214,22 +3158,16 @@ impl PipeWrenchApp {
                                             let trimmed = self.state.search_field_input.trim();
                                             match trimmed.parse::<hl7_core::FieldAddress>() {
                                                 Ok(_) => {
-                                                    ui.colored_label(
-                                                        egui::Color32::from_rgb(74, 222, 128),
-                                                        "OK",
-                                                    )
-                                                    .on_hover_text(format!(
-                                                        "Targeting exact HL7 path '{trimmed}'"
-                                                    ));
+                                                    ui.colored_label(palette.accent_green, "OK")
+                                                        .on_hover_text(format!(
+                                                            "Targeting exact HL7 path '{trimmed}'"
+                                                        ));
                                                 }
                                                 Err(e) => {
-                                                    ui.colored_label(
-                                                        egui::Color32::LIGHT_RED,
-                                                        "!",
-                                                    )
-                                                    .on_hover_text(format!(
-                                                        "Invalid HL7 field path: {e}"
-                                                    ));
+                                                    ui.colored_label(palette.accent_red, "!")
+                                                        .on_hover_text(format!(
+                                                            "Invalid HL7 field path: {e}"
+                                                        ));
                                                 }
                                             }
                                             if ui
@@ -3440,11 +3378,7 @@ impl PipeWrenchApp {
                         format_memory_bytes(mem.safe_load_budget_bytes),
                     );
                     let mem_color = if mem.is_rss_high() {
-                        if status_palette.is_dark {
-                            egui::Color32::from_rgb(0xF5, 0x9E, 0x0B)
-                        } else {
-                            egui::Color32::from_rgb(0xB4, 0x53, 0x09)
-                        }
+                        status_palette.warning
                     } else {
                         status_palette.muted_text
                     };
@@ -3460,6 +3394,38 @@ impl PipeWrenchApp {
                         format_memory_bytes(mem.safe_load_budget_bytes),
                         format_memory_bytes(mem.available_ram_bytes),
                     ));
+                    ui.separator();
+                    let total_msgs = self.state.doc.len();
+                    let record_count_label =
+                        if let Some(ref visible) = self.state.filtered_record_indices {
+                            format!("{}/{total_msgs} msgs", visible.len())
+                        } else {
+                            format!("{total_msgs} msgs")
+                        };
+                    ui.label(
+                        egui::RichText::new(record_count_label)
+                            .monospace()
+                            .small()
+                            .color(status_palette.muted_text),
+                    );
+                    ui.separator();
+                    let (undo_text, undo_color) = if self.state.has_unsaved_changes() {
+                        let desc = self
+                            .state
+                            .undo_stack
+                            .undo_description()
+                            .unwrap_or_else(|| "Modified".to_string());
+                        (format!("Modified ({desc})"), status_palette.warning)
+                    } else if self.state.undo_stack.can_undo() {
+                        ("Saved (Undo ready)".to_string(), status_palette.muted_text)
+                    } else {
+                        ("Clean".to_string(), status_palette.muted_text)
+                    };
+                    ui.label(
+                        egui::RichText::new(undo_text)
+                            .small()
+                            .color(undo_color),
+                    );
                     ui.separator();
                     ui.weak(self.state.source.display_label());
                 });

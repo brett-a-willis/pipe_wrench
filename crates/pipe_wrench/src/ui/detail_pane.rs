@@ -24,10 +24,12 @@ use hl7_core::{Delimiters, FieldAddress, SourceTerminator};
 use crate::config::AppSettings;
 use crate::state::{DetailViewMode, SessionState};
 use crate::strings;
-use crate::ui::icons::{icon_menu_button, icon_menu_button_tinted, paint_icon, IconKind};
+use crate::ui::icons::{
+    icon_labeled_button, icon_menu_button, icon_menu_button_tinted, paint_icon, IconKind,
+    ICON_SIZE_INLINE,
+};
 use crate::ui::theme::{
-    add_action_button_job, paint_left_accent_bar, render_pill_badge, segment_tag_pill_colors,
-    EditorPalette, ThemePalette,
+    paint_left_accent_bar, render_pill_badge, segment_tag_pill_colors, EditorPalette, ThemePalette,
 };
 
 /// Resolve the 0-based segment index and optional canonical leaf [`FieldAddress`]
@@ -683,13 +685,13 @@ pub fn show_record_detail_area(
             if cache.charset.is_unknown_fallback {
                 let declared = cache.charset.declared.as_deref().unwrap_or("?");
                 ui.colored_label(
-                    Color32::from_rgb(230, 160, 40),
+                    theme_palette.warning,
                     format!("{}{declared}", strings::BANNER_UNKNOWN_CHARSET_PREFIX),
                 );
             }
             if cache.missing_start_block {
                 ui.colored_label(
-                    Color32::from_rgb(230, 120, 40),
+                    theme_palette.accent_orange,
                     strings::BADGE_MISSING_START_BLOCK,
                 );
             }
@@ -720,7 +722,7 @@ pub fn show_record_detail_area(
 
             // Draggable horizontal splitter bar between Raw Editor and Segment Accordion
             let (sep_rect, sep_resp) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::drag());
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), Sense::drag());
             let sep_color = if sep_resp.hovered() || sep_resp.dragged() {
                 theme_palette.accent
             } else {
@@ -755,7 +757,7 @@ fn show_empty_state_dropzone_card(ui: &mut Ui, palette: &ThemePalette) -> Detail
             .fill(palette.elevated_bg)
             .stroke(Stroke::new(1.0_f32, palette.divider))
             .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::symmetric(28, 24))
+            .inner_margin(Margin::symmetric(24, 24))
             .show(ui, |ui| {
                 ui.set_max_width(460.0);
                 ui.vertical_centered(|ui| {
@@ -767,18 +769,31 @@ fn show_empty_state_dropzone_card(ui: &mut Ui, palette: &ThemePalette) -> Detail
                         )
                         .color(palette.muted_text),
                     );
-                    ui.add_space(14.0);
+                    ui.add_space(16.0);
                     ui.horizontal(|ui| {
-                        if ui
-                            .button(RichText::new("📂 Open File(s)... (Ctrl+O)").strong())
-                            .clicked()
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if icon_labeled_button(
+                            ui,
+                            IconKind::Open,
+                            "Open File(s)...",
+                            true,
+                            Some(palette.accent),
+                        )
+                        .on_hover_text("Open HL7 file(s) (Ctrl+O)")
+                        .clicked()
                         {
                             action = DetailPaneAction::OpenFiles;
                         }
-                        if ui.button("📋 Paste HL7").clicked() {
+                        if icon_labeled_button(ui, IconKind::Paste, "Paste HL7", true, None)
+                            .on_hover_text("Paste HL7 message(s) from clipboard (Ctrl+V)")
+                            .clicked()
+                        {
                             action = DetailPaneAction::PasteFromClipboard;
                         }
-                        if ui.button("🖧 Start Listener").clicked() {
+                        if icon_labeled_button(ui, IconKind::Listen, "Start Listener", true, None)
+                            .on_hover_text("Open MLLP / TLS TCP/IP Server Listener")
+                            .clicked()
+                        {
                             action = DetailPaneAction::StartListener;
                         }
                     });
@@ -839,10 +854,10 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
         Frame::NONE
             .fill(theme_palette.elevated_bg)
             .stroke(Stroke::new(1.0_f32, theme_palette.divider))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(7, 2))
+            .corner_radius(CornerRadius::same(4))
+            .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
-                ui.set_min_height(SUBHEADER_CONTROL_HEIGHT - 6.0);
+                ui.set_min_height(SUBHEADER_CONTROL_HEIGHT - 8.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.label(
@@ -857,7 +872,7 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
 
     if narrow_header {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
             render_context(ui, delim_job);
             ui.separator();
             if subheader_icon_button(
@@ -905,7 +920,7 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
             // Right Group (Editing Actions | Display Toggle), laid out right-to-left so
             // visually left-to-right they read: [↵] [↺] | [¶]
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
 
                 if subheader_square_toggle_button(
                     ui,
@@ -974,8 +989,8 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
 
     Frame::NONE
         .fill(editor_palette.background)
-        .inner_margin(Margin::same(6))
-        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(8))
+        .corner_radius(CornerRadius::same(4))
         .stroke(Stroke::new(1.0_f32, editor_palette.border))
         .show(ui, |ui| {
             ui.set_max_height(height.saturating_sub_f32(28.0));
@@ -1018,7 +1033,7 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
                             .get(rec_idx)
                             .map_or(SourceTerminator::Cr, |r| r.source_terminator());
                         let eol_label = eol_badge_for_terminator(source_term);
-                        let badge_font = FontId::monospace(10.0);
+                        let badge_font = FontId::monospace(11.0);
                         let painter = ui.painter();
                         let row_count = output.galley.rows.len();
 
@@ -1231,7 +1246,7 @@ fn show_segment_accordion(
     let mut toggle_decode_escapes = false;
     let header_bar = ui.horizontal_wrapped(|ui| {
         let header_palette = ThemePalette::for_visuals(ui.visuals());
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = 8.0;
         ui.strong(format!("Segments & Fields ({seg_count})"));
         if subheader_button(ui, "Expand All", has_messages, &header_palette).clicked() {
             state.expand_all_segments();
@@ -1265,11 +1280,12 @@ fn show_segment_accordion(
         {
             toggle_decode_escapes = true;
         }
-        if subheader_button(
+        if icon_labeled_button(
             ui,
-            add_action_button_job(ui, "Segment", has_messages),
+            IconKind::Add,
+            "Segment",
             has_messages,
-            &header_palette,
+            Some(header_palette.accent_green),
         )
         .on_hover_text("Insert a new HL7 segment")
         .clicked()
@@ -1342,7 +1358,11 @@ fn show_segment_accordion(
             for seg in &cache.segments {
                 let is_expanded = state.expanded_segments.contains(&seg.seg_index);
                 let is_seg_selected = selected_seg == Some(seg.seg_index);
-                let arrow = if is_expanded { "▼" } else { "▶" };
+                let chevron_icon = if is_expanded {
+                    IconKind::ChevronDown
+                } else {
+                    IconKind::ChevronRight
+                };
                 let can_insert_above = state.can_insert_segment_above(seg.seg_index);
                 let can_move_up = state.can_move_segment_up(seg.seg_index);
                 let can_move_down = state.can_move_segment_down(seg.seg_index);
@@ -1350,7 +1370,7 @@ fn show_segment_accordion(
 
                 let avail_w = ui.available_width();
                 let header_est_rect =
-                    egui::Rect::from_min_size(ui.cursor().min, egui::vec2(avail_w, 26.0));
+                    egui::Rect::from_min_size(ui.cursor().min, egui::vec2(avail_w, 28.0));
                 let header_hovered = ui.rect_contains_pointer(header_est_rect);
                 let header_bg = if is_seg_selected || header_hovered {
                     theme_palette.hover_selection_tint
@@ -1360,18 +1380,32 @@ fn show_segment_accordion(
 
                 let frame_resp = Frame::NONE
                     .fill(header_bg)
-                    .corner_radius(CornerRadius::same(6))
+                    .corner_radius(CornerRadius::same(4))
                     .stroke(Stroke::new(1.0_f32, theme_palette.divider))
                     .inner_margin(Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         // Span the full available width of the accordion scroll area (minus 16px horizontal margin)
                         ui.set_width((avail_w - 16.0).max(80.0));
                         ui.horizontal(|ui| {
-                            let prefix = format!("{arrow} {}.", seg.seg_index + 1);
-                            let r_prefix = ui.add(
-                                egui::Label::new(RichText::new(prefix).monospace().strong())
-                                    .sense(Sense::click()),
+                            let (chev_rect, r_chev) = ui.allocate_exact_size(
+                                egui::vec2(ICON_SIZE_INLINE, ICON_SIZE_INLINE),
+                                Sense::click(),
                             );
+                            paint_icon(
+                                ui.painter(),
+                                chevron_icon,
+                                chev_rect.center(),
+                                theme_palette.primary_text,
+                                header_bg,
+                                ICON_SIZE_INLINE,
+                            );
+                            let prefix = format!("{}.", seg.seg_index + 1);
+                            let r_prefix = ui
+                                .add(
+                                    egui::Label::new(RichText::new(prefix).monospace().strong())
+                                        .sense(Sense::click()),
+                                )
+                                .union(r_chev);
                             let tag_label = if seg.occurrence > 1 {
                                 format!("{}({})", seg.tag, seg.occurrence)
                             } else {
@@ -1390,11 +1424,7 @@ fn show_segment_accordion(
                                 egui::Label::new(RichText::new(desc_text).strong())
                                     .sense(Sense::click()),
                             );
-                            let count_color = if theme_palette.is_dark {
-                                Color32::from_rgb(0xA6, 0xB1, 0xC4)
-                            } else {
-                                theme_palette.muted_text
-                            };
+                            let count_color = theme_palette.count_text;
                             let r_count = ui.add(
                                 egui::Label::new(
                                     RichText::new(format!(
@@ -1514,11 +1544,7 @@ fn show_segment_accordion(
                 if is_expanded && !seg.field_rows_range.is_empty() {
                     let base_text_color = theme_palette.primary_text;
                     let addr_color = editor_palette.segment_tag;
-                    let search_hit_color = if theme_palette.is_dark {
-                        Color32::from_rgb(255, 215, 70)
-                    } else {
-                        Color32::from_rgb(0x9A, 0x67, 0x00)
-                    };
+                    let search_hit_color = theme_palette.search_hit_fg;
 
                     ui.indent(("seg_indent", seg.seg_index), |ui| {
                         TableBuilder::new(ui)

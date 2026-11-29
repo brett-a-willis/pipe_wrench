@@ -14,7 +14,9 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::config::AppSettings;
 use crate::state::SessionState;
-use crate::ui::icons::{icon_button, icon_menu_button, icon_menu_button_tinted, IconKind};
+use crate::ui::icons::{
+    icon_button, icon_labeled_button, icon_menu_button, icon_menu_button_tinted, IconKind,
+};
 use crate::ui::theme::{
     message_type_pill_colors_with_delim, paint_left_accent_bar, render_pill_badge, ThemePalette,
 };
@@ -63,9 +65,8 @@ pub fn show_record_list(
                 palette.accent,
                 format!("Showing {visible_count} of {total_all}"),
             );
-            if ui
-                .small_button("× Clear")
-                .on_hover_text("Clear Message List Filter")
+            if icon_labeled_button(ui, IconKind::Close, "Clear", true, None)
+                .on_hover_text("Clear Message List Filter (Esc)")
                 .clicked()
             {
                 state.clear_filter(settings);
@@ -78,23 +79,33 @@ pub fn show_record_list(
         }
     });
 
-    // Top Navigation Bar: strictly dedicated to navigation & paging (`|<`, `<`, `Msg # / Total`, `>`, `>|`)
+    // Top Navigation Bar: strictly dedicated to navigation & paging (`First`, `Prev`, `Msg # / Total`, `Next`, `Last`)
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let can_prev = visible_count > 0 && cur_pos_1_based > 1;
         let can_next = visible_count > 0 && cur_pos_1_based < visible_count;
 
-        if ui
-            .add_enabled(can_prev, egui::Button::new(RichText::new("|<").monospace()))
-            .on_hover_text("First Message (Home)")
-            .clicked()
+        if icon_button(
+            ui,
+            IconKind::First,
+            can_prev,
+            None,
+            egui::vec2(28.0, 24.0),
+            "First Message (Home)",
+        )
+        .clicked()
         {
             let _ = state.navigate_first_record(settings);
         }
-        if ui
-            .add_enabled(can_prev, egui::Button::new(RichText::new("<").monospace()))
-            .on_hover_text("Previous Message (Up Arrow)")
-            .clicked()
+        if icon_button(
+            ui,
+            IconKind::Prev,
+            can_prev,
+            None,
+            egui::vec2(28.0, 24.0),
+            "Previous Message (Up Arrow)",
+        )
+        .clicked()
         {
             let _ = state.navigate_prev_record(settings);
         }
@@ -131,17 +142,27 @@ pub fn show_record_list(
             }
         }
 
-        if ui
-            .add_enabled(can_next, egui::Button::new(RichText::new(">").monospace()))
-            .on_hover_text("Next Message (Down Arrow)")
-            .clicked()
+        if icon_button(
+            ui,
+            IconKind::Next,
+            can_next,
+            None,
+            egui::vec2(28.0, 24.0),
+            "Next Message (Down Arrow)",
+        )
+        .clicked()
         {
             let _ = state.navigate_next_record(settings);
         }
-        if ui
-            .add_enabled(can_next, egui::Button::new(RichText::new(">|").monospace()))
-            .on_hover_text("Last Message (End)")
-            .clicked()
+        if icon_button(
+            ui,
+            IconKind::Last,
+            can_next,
+            None,
+            egui::vec2(28.0, 24.0),
+            "Last Message (End)",
+        )
+        .clicked()
         {
             let _ = state.navigate_last_record(settings);
         }
@@ -251,11 +272,11 @@ pub fn show_record_list(
         .frame(
             Frame::NONE
                 .fill(palette.side_panel_bg)
-                .inner_margin(Margin::symmetric(8, 6)),
+                .inner_margin(Margin::symmetric(8, 4)),
         )
         .show_inside(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 8.0;
 
                 if icon_button(
                     ui,
@@ -289,7 +310,7 @@ pub fn show_record_list(
                     true,
                     None,
                     egui::vec2(28.0, 24.0),
-                    "Paste HL7 message(s) from clipboard",
+                    "Paste HL7 message(s) from clipboard (Ctrl+V)",
                 )
                 .clicked()
                 {
@@ -321,6 +342,8 @@ pub fn show_record_list(
                 {
                     move_down_requested = true;
                 }
+
+                ui.separator();
 
                 if icon_button(
                     ui,
@@ -366,11 +389,66 @@ pub fn show_record_list(
     let pointer_released = ui.input(|i| i.pointer.any_released());
     let pointer_pos = ui.input(|i| i.pointer.hover_pos());
 
+    let mut clear_filter_requested = false;
     egui::CentralPanel::default()
         .frame(Frame::NONE)
         .show_inside(ui, |ui| {
             let clip_rect = ui.available_rect_before_wrap();
             ui.set_clip_rect(clip_rect);
+
+            if page_len == 0 {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(24.0);
+                    if state.filtered_record_indices.is_some() {
+                        ui.label(
+                            RichText::new("No messages match the active filter.")
+                                .color(palette.muted_text),
+                        );
+                        ui.add_space(8.0);
+                        if icon_labeled_button(
+                            ui,
+                            IconKind::Close,
+                            "Clear Filter",
+                            true,
+                            Some(palette.accent),
+                        )
+                        .on_hover_text("Clear active filter (Esc)")
+                        .clicked()
+                        {
+                            clear_filter_requested = true;
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("No messages loaded.")
+                                .color(palette.muted_text),
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if icon_labeled_button(
+                                ui,
+                                IconKind::Add,
+                                "New Message",
+                                true,
+                                Some(palette.accent_green),
+                            )
+                            .on_hover_text("Insert a new HL7 message")
+                            .clicked()
+                            {
+                                insert_requested = true;
+                            }
+                            if icon_labeled_button(ui, IconKind::Paste, "Paste", true, None)
+                                .on_hover_text("Paste HL7 message(s) from clipboard (Ctrl+V)")
+                                .clicked()
+                            {
+                                action = RecordListAction::PasteFromClipboard;
+                            }
+                        });
+                    }
+                });
+                return;
+            }
+
             let table_max_height = ui.available_height().max(40.0);
 
             let mut table = TableBuilder::new(ui)
@@ -390,9 +468,11 @@ pub fn show_record_list(
             }
 
             table
-                .header(22.0, |mut header| {
+                .header(24.0, |mut header| {
                     header.col(|ui| {
-                        ui.strong("#");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.strong("#");
+                        });
                     });
                     header.col(|ui| {
                         ui.strong("Type");
@@ -405,7 +485,7 @@ pub fn show_record_list(
                     });
                 })
                 .body(|body| {
-                    body.rows(22.0, page_len, |mut row| {
+                    body.rows(24.0, page_len, |mut row| {
                         let page_row_idx = row.index();
                         let doc_idx = page_indices[page_row_idx];
                         let summary = &state.summaries[doc_idx];
@@ -414,23 +494,25 @@ pub fn show_record_list(
 
                         row.set_selected(is_selected);
 
-                        // Column 1: # (with 3px left accent bar when active)
+                        // Column 1: # (right-aligned numeric index with 3px left accent bar when active)
                         row.col(|ui| {
                             if is_primary {
                                 paint_left_accent_bar(ui, ui.max_rect(), palette.accent);
                             }
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(format!("{}", doc_idx + 1)).monospace().color(
-                                        if is_primary {
-                                            palette.primary_text
-                                        } else {
-                                            palette.muted_text
-                                        },
-                                    ),
-                                )
-                                .selectable(false),
-                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("{}", doc_idx + 1)).monospace().color(
+                                            if is_primary {
+                                                palette.primary_text
+                                            } else {
+                                                palette.muted_text
+                                            },
+                                        ),
+                                    )
+                                    .selectable(false),
+                                );
+                            });
                         });
 
                         // Column 2: Message Type Pill Badge
@@ -665,6 +747,10 @@ pub fn show_record_list(
             );
             painter.galley(ghost_rect.min + pad, galley, palette.primary_text);
         }
+    }
+
+    if clear_filter_requested {
+        state.clear_filter(settings);
     }
 
     if let Some((idx, ctrl_toggle, shift_range)) = clicked_row {

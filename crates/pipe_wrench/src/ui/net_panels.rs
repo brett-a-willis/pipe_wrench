@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use egui::{Color32, Context, RichText, ScrollArea, Ui, Window};
+use egui::{Context, RichText, ScrollArea, Ui, Window};
 use egui_extras::{Column, TableBuilder};
 use hl7_core::ack::current_hl7_timestamp;
 use hl7_core::{AckMode, Record};
@@ -1740,7 +1740,7 @@ fn show_sender_tab_ui(
         ui.colored_label(palette.accent_red, format!("Validation: {err}"));
     }
     if let Some(ref msg) = net.sender_status_or_error {
-        ui.colored_label(Color32::LIGHT_YELLOW, msg);
+        ui.colored_label(palette.warning, msg);
     }
 
     if start_clicked {
@@ -2073,7 +2073,7 @@ fn show_listener_tab_ui(ui: &mut Ui, ctx: &Context, net: &mut NetworkPanelState)
         ui.colored_label(palette.accent_red, format!("Validation: {err}"));
     }
     if let Some(ref msg) = net.listener_status_or_error {
-        ui.colored_label(Color32::LIGHT_YELLOW, msg);
+        ui.colored_label(palette.warning, msg);
     }
 
     if start_clicked {
@@ -2300,12 +2300,7 @@ fn show_ack_log_tab_ui(ui: &mut Ui, net: &mut NetworkPanelState) {
                 );
             });
             if let Some(ref reason) = entry.failure_reason {
-                let reason_color = if is_dark {
-                    Color32::from_rgb(0xFB, 0xBF, 0x24)
-                } else {
-                    Color32::from_rgb(0xB4, 0x53, 0x09)
-                };
-                ui.colored_label(reason_color, format!("Reason: {reason}"));
+                ui.colored_label(palette.warning, format!("Reason: {reason}"));
             }
             if !entry.payload_text.is_empty() {
                 ui.label(
