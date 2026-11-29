@@ -52,8 +52,7 @@ pub fn show_record_list(
 ) -> RecordListAction {
     let palette = ThemePalette::for_visuals(ui.visuals());
     let total_all = state.summaries.len();
-    let visible_indices = state.visible_record_indices();
-    let visible_count = visible_indices.len();
+    let visible_count = state.visible_record_count();
     let (cur_pos_1_based, _, _) = state.record_position_counts();
 
     // Header row: Heading + Filter status / Clear
@@ -192,11 +191,7 @@ pub fn show_record_list(
     // Keyboard navigation (ArrowUp/Down, PageUp/Down, Home/End) and Ctrl+C copy (NFR-6, D-26).
     let mut copy_requested = false;
     if visible_count > 0 && !ui.ctx().wants_keyboard_input() {
-        let cur_doc_idx = state.selected_record.unwrap_or(visible_indices[0]);
-        let cur_vis_pos = visible_indices
-            .iter()
-            .position(|&i| i == cur_doc_idx)
-            .unwrap_or(0);
+        let cur_vis_pos = cur_pos_1_based.saturating_sub(1).min(visible_count - 1);
         let mut next_vis_pos: Option<usize> = None;
 
         ui.input(|i| {
@@ -221,7 +216,10 @@ pub fn show_record_list(
         });
 
         if let Some(pos) = next_vis_pos {
-            let new_doc_idx = visible_indices[pos];
+            let new_doc_idx = state
+                .filtered_record_indices
+                .as_ref()
+                .map_or(pos, |v| v[pos]);
             if Some(new_doc_idx) != state.selected_record {
                 state.select_record(new_doc_idx, false, settings);
                 state.scroll_to_record = true;

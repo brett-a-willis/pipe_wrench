@@ -139,6 +139,8 @@ impl SegmentIndex {
     /// Build a segment index by scanning CR (`0x0D`) boundaries in `record_bytes`.
     pub fn build(record_bytes: &[u8]) -> Self {
         let mut segments = Vec::new();
+        let mut tag_counts: std::collections::HashMap<[u8; 3], usize> =
+            std::collections::HashMap::new();
         let mut start = 0;
 
         while start <= record_bytes.len() {
@@ -153,11 +155,9 @@ impl SegmentIndex {
                     seg.get(1).copied().unwrap_or(b' '),
                     seg.get(2).copied().unwrap_or(b' '),
                 ];
-                let occurrence = segments
-                    .iter()
-                    .filter(|s: &&SegmentSpan| s.tag == tag)
-                    .count()
-                    + 1;
+                let count = tag_counts.entry(tag).or_insert(0);
+                *count += 1;
+                let occurrence = *count;
                 segments.push(SegmentSpan {
                     tag,
                     start,
@@ -417,7 +417,11 @@ impl Record {
         if is_header {
             match addr.field.get() {
                 1 => return seg.get(3..4),
-                2 => return seg.get(4..8),
+                2 => {
+                    return seg
+                        .get(4..)
+                        .and_then(|b| b.split(|&x| x == delims.field).next())
+                }
                 n => {
                     let body = seg.get(4..)?;
                     let field_slice = body.split(|&b| b == delims.field).nth(usize::from(n - 2))?;
@@ -466,7 +470,11 @@ impl Record {
                 });
             }
             // MSH-2 / FHS-2 / BHS-2 verbatim, never split (§5.2, D-9).
-            if let (Some(f2), Some(enc)) = (NonZeroU16::new(2), seg.get(4..8)) {
+            if let (Some(f2), Some(enc)) = (
+                NonZeroU16::new(2),
+                seg.get(4..)
+                    .and_then(|b| b.split(|&x| x == delims.field).next()),
+            ) {
                 entries.push(FieldEntry {
                     address: Some(FieldAddress {
                         segment: tag,

@@ -26,8 +26,8 @@ pub use profile::{
     SenderProfile, SenderTlsConfig,
 };
 pub use sender::{
-    prepare_outgoing_record, resolve_send_scope, run_sender, send_single_frame_over_stream,
-    NextAction, SendHistoryEntry, SenderCommand, SenderEvent, SenderState, SenderStateMachine,
-    MSG_SERVER_ABRUPTLY_STOPPED, MSG_SERVER_NOT_ACKING, MSG_UNABLE_TO_CONNECT,
+    prepare_outgoing_record, resolve_send_scope, run_sender, NextAction, SendHistoryEntry,
+    SenderCommand, SenderEvent, SenderState, SenderStateMachine, MSG_SERVER_ABRUPTLY_STOPPED,
+    MSG_SERVER_NOT_ACKING, MSG_UNABLE_TO_CONNECT,
 };
 pub use tls::{build_tls_acceptor, build_tls_connector};

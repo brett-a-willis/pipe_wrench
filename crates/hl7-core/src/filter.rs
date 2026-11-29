@@ -1084,6 +1084,12 @@ pub fn replace_in_single_field(
     if count == 0 {
         return Ok(None);
     }
+    crate::edit::commands::validate_delimiters_for_address(
+        replaced_val.as_bytes(),
+        delims,
+        address,
+    )
+    .map_err(|e| e.to_string())?;
 
     let new_seg =
         crate::edit::rewrite_segment_field(old_seg, delims, address, replaced_val.as_bytes())
@@ -1146,6 +1152,12 @@ pub fn replace_in_record(
                 let current_val = extract_decoded_field(rec, seg_idx, target_addr, &charset);
                 let (replaced_val, count) = replace_in_string(&current_val, opts, true)?;
                 if count > 0 {
+                    crate::edit::commands::validate_delimiters_for_address(
+                        replaced_val.as_bytes(),
+                        delims,
+                        target_addr,
+                    )
+                    .map_err(|e| e.to_string())?;
                     let new_seg = crate::edit::rewrite_segment_field(
                         old_seg,
                         delims,
@@ -1174,6 +1186,15 @@ pub fn replace_in_record(
     }
 
     // Unrestricted HL7-safe replace across all editable leaf tokens in every segment.
+    if opts
+        .replace
+        .bytes()
+        .any(|b| b == b'\r' || b == b'\n' || delims.contains(b))
+    {
+        return Err(
+            "Replacement text cannot contain active HL7 delimiters or line breaks.".to_string(),
+        );
+    }
     let mut total = 0usize;
     let mut new_segments: Vec<Vec<u8>> = Vec::with_capacity(seg_len);
     for seg_idx in 0..seg_len {

@@ -653,6 +653,8 @@ pub struct SessionState {
     pub dragged_record_index: Option<usize>,
     /// Monotonic counter for newly inserted scaffold record control IDs (`NEW0001`, `NEW0002`, ...) (`D-29`).
     new_record_counter: u64,
+    /// Set when the document has been mutated outside `undo_stack` (large prunes, appended/received records).
+    dirty_override: bool,
 }
 
 impl Default for SessionState {
@@ -769,7 +771,17 @@ impl SessionState {
             load_all_pages_override: false,
             dragged_record_index: None,
             new_record_counter: 1,
+            dirty_override: false,
         }
+    }
+
+    /// Returns `true` when the session has unsaved modifications (undoable edits, live inline edits,
+    /// large in-place prunes, or appended/received records).
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.undo_stack.is_dirty()
+            || self.dirty_override
+            || self.pending_inline_raw_edit.is_some()
+            || self.editing_field_baseline.is_some()
     }
 
     /// Replace the document with `records` from `source`, rebuilding summaries and selecting record 0.
@@ -797,6 +809,7 @@ impl SessionState {
         self.record_sources = record_sources;
         self.undo_stack.clear();
         self.undo_stack.mark_saved();
+        self.dirty_override = false;
         self.source = source;
         self.selected_records.clear();
         self.selection_anchor_record = None;
@@ -845,21 +858,33 @@ impl SessionState {
         settings: &AppSettings,
     ) {
         let was_empty = self.doc.is_empty();
+        let added_any = !records.is_empty();
         for rec in records {
             self.summaries.push(rec.summary());
             self.doc.records.push(rec);
         }
+        if added_any {
+            self.dirty_override = true;
+        }
         self.record_sources.extend(record_sources);
-        match (&mut self.source, source) {
-            (DataSource::Files(existing), DataSource::Files(new_paths)) => {
-                for p in new_paths {
-                    if !existing.contains(&p) {
-                        existing.push(p);
+        if was_empty {
+            self.source = source;
+        } else {
+            match (&mut self.source, source) {
+                (DataSource::Files(existing), DataSource::Files(new_paths)) => {
+                    for p in new_paths {
+                        if !existing.contains(&p) {
+                            existing.push(p);
+                        }
                     }
                 }
-            }
-            (slot, new_src) => {
-                *slot = new_src;
+                (DataSource::Empty, new_src) => {
+                    self.source = new_src;
+                }
+                // Keep non-file sources (Clipboard / TcpIp) when appending files so `Ctrl+S`
+                // cannot silently overwrite a single appended file.
+                (DataSource::Clipboard | DataSource::TcpIp, DataSource::Files(_)) => {}
+                (_, _) => {}
             }
         }
         self.recompute_filter_if_active();
@@ -2314,6 +2339,7 @@ impl SessionState {
         settings: &AppSettings,
     ) -> anyhow::Result<()> {
         let _ = self.flush_pending_inline_raw_edit(settings);
+        let _ = self.commit_inline_field_edit(settings);
         let opts = SaveOptions {
             term_mode: settings.save_terminator.into(),
             disk_envelope: settings
@@ -2331,6 +2357,7 @@ impl SessionState {
         } else {
             save_records_atomic(&path, &self.doc.records, opts)?;
             self.undo_stack.mark_saved();
+            self.dirty_override = false;
             self.source = DataSource::Files(vec![path.clone()]);
             self.status_message =
                 format!("Saved {} record(s) to {}", self.doc.len(), path.display());
@@ -2346,6 +2373,7 @@ impl SessionState {
         settings: &AppSettings,
     ) -> anyhow::Result<usize> {
         let _ = self.flush_pending_inline_raw_edit(settings);
+        let _ = self.commit_inline_field_edit(settings);
         let Some(indices) = self.filtered_record_indices.clone() else {
             anyhow::bail!("No active filter to export.");
         };
@@ -3112,6 +3140,7 @@ impl SessionState {
             self.record_sources = new_sources;
             self.summaries = self.doc.records.iter().map(Record::summary).collect();
             self.undo_stack.clear();
+            self.dirty_override = true;
             self.invalidate_search();
             self.recompute_filter_if_active();
             if self.doc.is_empty() {
@@ -3280,7 +3309,8 @@ impl SessionState {
 
         self.selected_record = Some(rec_idx);
         self.selected_records.retain(|&i| i < self.doc.len());
-        if self.selected_records.is_empty() {
+        if !self.selected_records.contains(&rec_idx) {
+            self.selected_records.clear();
             self.selected_records.insert(rec_idx);
         }
         self.sync_record_page_to_selected(settings);
@@ -3794,29 +3824,6 @@ impl SessionState {
         self.flush_pending_inline_raw_edit(settings)
     }
 
-    /// Revert any uncommitted edits in the in-place Raw Message Editor back to the pre-edit baseline (`EDIT-2`).
-    pub fn revert_inline_raw_edit(&mut self) {
-        if let Some(pending) = self.pending_inline_raw_edit.take() {
-            if let Some(rec) = self.doc.records.get_mut(pending.record_index) {
-                rec.restore_raw_state(
-                    pending.baseline_bytes,
-                    pending.baseline_kind,
-                    pending.baseline_delimiters,
-                    pending.baseline_edited,
-                );
-                if let Some(slot) = self.summaries.get_mut(pending.record_index) {
-                    *slot = rec.summary();
-                }
-            }
-            self.inline_raw_text = pending.baseline_text;
-            self.inline_raw_cursor = None;
-            let default_settings = AppSettings::default();
-            self.rebuild_selected_record_cache_internal(&default_settings, true);
-        } else if let Some(ref cache) = self.record_cache {
-            self.inline_raw_text = cache.raw_text.clone();
-        }
-    }
-
     /// Revert any uncommitted live edits in the Raw Message Editor using `settings` (or undo the
     /// most recent committed edit if no uncommitted burst is active) (`EDIT-2`).
     pub fn revert_inline_raw_edit_with_settings(&mut self, settings: &AppSettings) {
@@ -4110,13 +4117,25 @@ impl SessionState {
                 self.filtered_record_indices = Some(matching.clone());
                 self.record_page_index = 0;
                 self.status_message = format!("Showing {count} of {total} messages");
-                if let Some(cur) = self.selected_record {
-                    if !matching.contains(&cur) {
+                let match_set: BTreeSet<usize> = matching.iter().copied().collect();
+                self.selected_records.retain(|i| match_set.contains(i));
+                if matching.is_empty() {
+                    self.selected_record = None;
+                    self.selected_records.clear();
+                    self.selected_segment = None;
+                    self.selected_field_row = None;
+                    self.selected_field_rows.clear();
+                    self.selected_field_path = None;
+                    self.record_cache = None;
+                    self.inline_raw_text.clear();
+                } else if let Some(cur) = self.selected_record {
+                    if !match_set.contains(&cur) {
                         if let Some(&first) = matching.first() {
                             self.select_record(first, false, settings);
                             self.scroll_to_record = true;
                         }
                     } else {
+                        self.selected_records.insert(cur);
                         self.sync_record_page_to_selected(settings);
                     }
                 } else if let Some(&first) = matching.first() {
@@ -4157,6 +4176,9 @@ impl SessionState {
                 })
                 .collect();
             self.filtered_record_indices = Some(matching);
+        } else if let Some(ref mut indices) = self.filtered_record_indices {
+            let doc_len = self.doc.len();
+            indices.retain(|&i| i < doc_len);
         }
     }
 
@@ -4166,6 +4188,14 @@ impl SessionState {
         self.search_field_breakdown.clear();
         self.search_match_cursor = None;
         self.search_status.clear();
+    }
+
+    /// Return the count of currently visible records in O(1) without allocating.
+    pub fn visible_record_count(&self) -> usize {
+        match &self.filtered_record_indices {
+            Some(list) => list.len(),
+            None => self.doc.len(),
+        }
     }
 
     /// Return the currently visible 0-based document record indices (filtered or full list) (`D-26`).
@@ -4179,17 +4209,27 @@ impl SessionState {
     /// Return `(current_1_based_visible_position, visible_count, total_count)` for the `Rec # / Total` control (`D-26`).
     pub fn record_position_counts(&self) -> (usize, usize, usize) {
         let total = self.doc.len();
-        let visible = self.visible_record_indices();
-        let vis_count = visible.len();
-        if vis_count == 0 {
-            return (0, 0, total);
+        match &self.filtered_record_indices {
+            Some(visible) => {
+                let vis_count = visible.len();
+                if vis_count == 0 {
+                    return (0, 0, total);
+                }
+                let cur_doc = self.selected_record.unwrap_or(visible[0]);
+                let pos = visible
+                    .iter()
+                    .position(|&i| i == cur_doc)
+                    .map_or(1, |p| p + 1);
+                (pos, vis_count, total)
+            }
+            None => {
+                if total == 0 {
+                    return (0, 0, 0);
+                }
+                let cur_doc = self.selected_record.unwrap_or(0).min(total - 1);
+                (cur_doc + 1, total, total)
+            }
         }
-        let cur_doc = self.selected_record.unwrap_or(visible[0]);
-        let pos = visible
-            .iter()
-            .position(|&i| i == cur_doc)
-            .map_or(1, |p| p + 1);
-        (pos, vis_count, total)
     }
 
     /// Format the `Msg # / Total` badge text (e.g. `"Msg 1 / 250"` or `"Msg 1 / 42 (250 total)"` when filtered) (`D-26`, `D-29`).
@@ -4285,7 +4325,7 @@ impl SessionState {
 
     /// Return the total number of pages for the currently visible (filtered or full) record list (`§5.1`).
     pub fn total_record_pages(&self, settings: &AppSettings) -> usize {
-        let vis_len = self.visible_record_indices().len();
+        let vis_len = self.visible_record_count();
         if vis_len == 0 {
             return 1;
         }
@@ -4302,18 +4342,21 @@ impl SessionState {
 
     /// Return `(active_page_doc_indices, page_start_visible_offset)` for the bounded `Records` table (`§5.1`).
     pub fn current_page_visible_indices(&self, settings: &AppSettings) -> (Vec<usize>, usize) {
-        let visible = self.visible_record_indices();
-        let Some(per_page) = self.effective_records_per_page(settings) else {
-            return (visible, 0);
+        let vis_len = self.visible_record_count();
+        let (start, end) = match self.effective_records_per_page(settings) {
+            Some(per_page) if vis_len > per_page => {
+                let total_pages = vis_len.div_ceil(per_page).max(1);
+                let page_idx = self.record_page_index.min(total_pages - 1);
+                let s = page_idx * per_page;
+                (s, (s + per_page).min(vis_len))
+            }
+            _ => (0, vis_len),
         };
-        if visible.len() <= per_page {
-            return (visible, 0);
-        }
-        let total_pages = visible.len().div_ceil(per_page).max(1);
-        let page_idx = self.record_page_index.min(total_pages - 1);
-        let start = page_idx * per_page;
-        let end = (start + per_page).min(visible.len());
-        (visible[start..end].to_vec(), start)
+        let slice = match &self.filtered_record_indices {
+            Some(list) => list[start..end].to_vec(),
+            None => (start..end).collect(),
+        };
+        (slice, start)
     }
 
     /// Synchronize `record_page_index` to whichever page contains `selected_record` (`§5.1`).
@@ -4778,11 +4821,6 @@ impl SessionState {
             selected_records_only: self.selected_records.len() > 1,
             ..AssignFieldDialog::default()
         });
-    }
-
-    /// Open the Replace dialog (EDIT-6).
-    pub fn open_replace_dialog(&mut self) {
-        self.replace_dialog = Some(ReplaceDialog::default());
     }
 
     /// Open the Change Message Delimiters dialog (EDIT-9).

@@ -3,13 +3,19 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch, Mutex, Semaphore};
 use tokio_util::codec::Framed;
+
+const MAX_CONCURRENT_CONNECTIONS: usize = 256;
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 use crate::envelope::{
     format_raw_byte_preview, InboundFrame, MalformedPacketInfo, MllpCodec, DEFAULT_MAX_FRAME_BYTES,
@@ -105,22 +111,46 @@ pub async fn run_listener_server(
     };
 
     let tls_acceptor = if profile.tls.enabled {
-        Some(build_tls_acceptor(&profile.tls)?)
+        match build_tls_acceptor(&profile.tls) {
+            Ok(acc) => Some(acc),
+            Err(e) => {
+                let msg = format!("TLS listener configuration error: {e}");
+                let _ = event_tx.send(ListenerEvent::FatalError(msg.clone()));
+                return Err(NetError::Io(msg));
+            }
+        }
     } else {
         None
     };
 
+    let log_file: Option<Arc<Mutex<std::fs::File>>> =
+        if let Some(ref log_path) = profile.log_to_disk_path {
+            match OpenOptions::new().create(true).append(true).open(log_path) {
+                Ok(f) => Some(Arc::new(Mutex::new(f))),
+                Err(e) => {
+                    let _ = event_tx.send(ListenerEvent::WarningMessage(format!(
+                        "Failed to open disk log {}: {e}",
+                        log_path.display()
+                    )));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
     let _ = event_tx.send(ListenerEvent::Started { port: profile.port });
 
-    let running = Arc::new(AtomicBool::new(true));
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     let next_conn_id = Arc::new(AtomicU64::new(1));
     let profile_arc = Arc::new(profile);
 
     loop {
         tokio::select! {
             cmd = cmd_rx.recv() => {
-                if let Some(ListenerCommand::Stop) = cmd {
-                    running.store(false, Ordering::Relaxed);
+                if matches!(cmd, Some(ListenerCommand::Stop) | None) {
+                    let _ = shutdown_tx.send(true);
                     let _ = event_tx.send(ListenerEvent::Stopped);
                     break;
                 }
@@ -128,33 +158,73 @@ pub async fn run_listener_server(
             accept_res = tcp_listener.accept() => {
                 match accept_res {
                     Ok((stream, addr)) => {
+                        let Ok(permit) = Arc::clone(&conn_semaphore).try_acquire_owned() else {
+                            let _ = event_tx.send(ListenerEvent::WarningMessage(format!(
+                                "Connection limit ({MAX_CONCURRENT_CONNECTIONS}) reached; rejected peer {addr}"
+                            )));
+                            drop(stream);
+                            continue;
+                        };
                         let conn_id = next_conn_id.fetch_add(1, Ordering::Relaxed);
                         let event_tx_clone = event_tx.clone();
                         let profile_clone = Arc::clone(&profile_arc);
                         let tls_acceptor_clone = tls_acceptor.clone();
+                        let log_file_clone = log_file.clone();
+                        let mut conn_shutdown = shutdown_rx.clone();
 
                         tokio::spawn(async move {
+                            let _permit = permit;
                             let _ = event_tx_clone.send(ListenerEvent::ClientConnected { addr, conn_id });
 
                             if let Some(acceptor) = tls_acceptor_clone {
-                                match acceptor.accept(stream).await {
-                                    Ok(tls_stream) => {
-                                        handle_connection(tls_stream, addr, conn_id, profile_clone, event_tx_clone).await;
+                                let accept_res = tokio::select! {
+                                    _ = conn_shutdown.changed() => None,
+                                    res = tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, acceptor.accept(stream)) => Some(res),
+                                };
+                                match accept_res {
+                                    Some(Ok(Ok(tls_stream))) => {
+                                        handle_connection(
+                                            tls_stream,
+                                            addr,
+                                            conn_id,
+                                            profile_clone,
+                                            log_file_clone,
+                                            conn_shutdown,
+                                            event_tx_clone,
+                                        )
+                                        .await;
                                     }
-                                    Err(e) => {
+                                    Some(Ok(Err(e))) => {
                                         let _ = event_tx_clone.send(ListenerEvent::ClientError {
                                             conn_id,
                                             error: format!("TLS handshake error: {e}"),
                                         });
                                     }
+                                    Some(Err(_)) => {
+                                        let _ = event_tx_clone.send(ListenerEvent::ClientError {
+                                            conn_id,
+                                            error: "TLS handshake timed out.".to_string(),
+                                        });
+                                    }
+                                    None => {}
                                 }
                             } else {
-                                handle_connection(stream, addr, conn_id, profile_clone, event_tx_clone).await;
+                                handle_connection(
+                                    stream,
+                                    addr,
+                                    conn_id,
+                                    profile_clone,
+                                    log_file_clone,
+                                    conn_shutdown,
+                                    event_tx_clone,
+                                )
+                                .await;
                             }
                         });
                     }
                     Err(e) => {
                         let msg = format!("Fatal error accepting connection: {e}");
+                        let _ = shutdown_tx.send(true);
                         let _ = event_tx.send(ListenerEvent::FatalError(msg.clone()));
                         return Err(NetError::Io(msg));
                     }
@@ -171,6 +241,8 @@ async fn handle_connection<S>(
     addr: SocketAddr,
     conn_id: u64,
     profile: Arc<ListenerProfile>,
+    log_file: Option<Arc<Mutex<std::fs::File>>>,
+    mut shutdown_rx: watch::Receiver<bool>,
     event_tx: mpsc::UnboundedSender<ListenerEvent>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -179,7 +251,23 @@ async fn handle_connection<S>(
     let mut framed = Framed::new(stream, codec);
     let mut msg_counter = 0u64;
 
-    while let Some(frame_res) = framed.next().await {
+    loop {
+        let frame_res = tokio::select! {
+            _ = shutdown_rx.changed() => break,
+            res = tokio::time::timeout(CLIENT_IDLE_TIMEOUT, framed.next()) => {
+                match res {
+                    Ok(Some(item)) => item,
+                    Ok(None) => break,
+                    Err(_) => {
+                        let _ = event_tx.send(ListenerEvent::ClientError {
+                            conn_id,
+                            error: format!("Client {addr} idle timeout."),
+                        });
+                        break;
+                    }
+                }
+            }
+        };
         match frame_res {
             Ok(InboundFrame {
                 payload,
@@ -258,13 +346,18 @@ async fn handle_connection<S>(
 
                 msg_counter += 1;
 
-                // Optionally append to disk file (NET-10, NET-13)
-                if let Some(log_path) = &profile.log_to_disk_path {
-                    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
-                        let _ = f.write_all(&payload);
-                        if !payload.ends_with(b"\r") && !payload.ends_with(b"\n") {
-                            let _ = f.write_all(b"\r\n");
-                        }
+                // Optionally append to disk file atomically under a shared lock (NET-10, NET-13)
+                if let Some(ref shared_file) = log_file {
+                    let mut buf = Vec::with_capacity(payload.len() + 2);
+                    buf.extend_from_slice(&payload);
+                    if !payload.ends_with(b"\r") && !payload.ends_with(b"\n") {
+                        buf.extend_from_slice(b"\r\n");
+                    }
+                    let mut guard = shared_file.lock().await;
+                    if let Err(e) = guard.write_all(&buf).and_then(|()| guard.flush()) {
+                        let _ = event_tx.send(ListenerEvent::WarningMessage(format!(
+                            "Failed writing received message to disk log: {e}"
+                        )));
                     }
                 }
 
@@ -293,17 +386,19 @@ async fn handle_connection<S>(
                         )));
                         continue;
                     }
-                    let ack_payload = match &profile.ack_setting {
-                        ListenerAckSetting::SimpleHex(hex_str) => {
-                            parse_hex_bytes(hex_str).unwrap_or_else(|| vec![0x0B, 0x06, 0x1C, 0x0D])
-                        }
+                    let (ack_payload, already_framed) = match &profile.ack_setting {
+                        ListenerAckSetting::SimpleHex(hex_str) => (
+                            parse_hex_bytes(hex_str)
+                                .unwrap_or_else(|| vec![0x0B, 0x06, 0x1C, 0x0D]),
+                            true,
+                        ),
                         ListenerAckSetting::GeneratedHl7 { code } => {
                             let ack_code =
                                 AckCode::from_bytes(code.as_bytes()).unwrap_or(AckCode::AA);
-                            build_hl7_ack(&payload, ack_code, None)
+                            (build_hl7_ack(&payload, ack_code, None), false)
                         }
                         ListenerAckSetting::FromFile(path) => {
-                            let content = std::fs::read(path).ok();
+                            let content = tokio::fs::read(path).await.ok();
                             if content.is_none() {
                                 let _ = event_tx.send(ListenerEvent::WarningMessage(
                                     "Custom ACK file not found; sending null ACK frame."
@@ -315,11 +410,22 @@ async fn handle_connection<S>(
                                 end_data: profile.envelope.end_data,
                                 end_block: profile.envelope.end_block,
                             };
-                            frame_ack_from_file(content.as_deref(), env)
+                            (frame_ack_from_file(content.as_deref(), env), true)
                         }
                     };
 
-                    if let Err(e) = framed.send(&ack_payload[..]).await {
+                    let send_res: Result<(), String> = if already_framed {
+                        match framed.get_mut().write_all(&ack_payload).await {
+                            Ok(()) => framed.get_mut().flush().await.map_err(|e| e.to_string()),
+                            Err(e) => Err(e.to_string()),
+                        }
+                    } else {
+                        framed
+                            .send(&ack_payload[..])
+                            .await
+                            .map_err(|e| e.to_string())
+                    };
+                    if let Err(e) = send_res {
                         let _ = event_tx.send(ListenerEvent::ClientError {
                             conn_id,
                             error: format!("Failed sending ACK: {e}"),

@@ -64,6 +64,40 @@ pub fn build_tls_connector(config: &SenderTlsConfig) -> Result<TlsConnector, Net
                 .add(c)
                 .map_err(|e| NetError::Io(format!("Failed adding custom CA: {e}")))?;
         }
+    } else if !config.allow_invalid_certificates {
+        // Load standard PEM trust store from SSL_CERT_FILE or common OS bundle paths.
+        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(env_path) = std::env::var("SSL_CERT_FILE") {
+            if !env_path.is_empty() {
+                candidates.push(std::path::PathBuf::from(env_path));
+            }
+        }
+        for path in [
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ssl/cert.pem",
+            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+        ] {
+            candidates.push(std::path::PathBuf::from(path));
+        }
+        for path in candidates {
+            if path.is_file() {
+                if let Ok(certs) = load_certs_from_pem(&path) {
+                    for c in certs {
+                        let _ = roots.add(c);
+                    }
+                    if !roots.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        if roots.is_empty() {
+            return Err(NetError::Io(
+                "No trusted CA certificates loaded; supply a custom CA bundle (--ca-cert) or set SSL_CERT_FILE, or enable allow_invalid_certificates for local testing."
+                    .to_string(),
+            ));
+        }
     }
 
     let client_config_builder = ClientConfig::builder();
@@ -107,7 +141,14 @@ pub fn build_tls_connector(config: &SenderTlsConfig) -> Result<TlsConnector, Net
             fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
                 vec![
                     rustls::SignatureScheme::RSA_PKCS1_SHA256,
+                    rustls::SignatureScheme::RSA_PKCS1_SHA384,
+                    rustls::SignatureScheme::RSA_PKCS1_SHA512,
                     rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
+                    rustls::SignatureScheme::ECDSA_NISTP384_SHA384,
+                    rustls::SignatureScheme::ECDSA_NISTP521_SHA512,
+                    rustls::SignatureScheme::RSA_PSS_SHA256,
+                    rustls::SignatureScheme::RSA_PSS_SHA384,
+                    rustls::SignatureScheme::RSA_PSS_SHA512,
                     rustls::SignatureScheme::ED25519,
                 ]
             }

@@ -1849,7 +1849,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "hl7-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "csv",
  "encoding_rs",
@@ -1873,25 +1873,21 @@ dependencies = [
 
 [[package]]
 name = "hl7-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytes",
  "futures-util",
  "hl7-core",
  "memchr",
- "proptest",
  "rcgen",
  "rustls",
  "rustls-pemfile",
- "rustls-pki-types",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
- "time",
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "uuid",
 ]
 
 [[package]]
@@ -2929,7 +2925,7 @@ checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
 name = "pipe_wrench"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2954,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "pipe_wrench_cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "csv",
@@ -2967,7 +2963,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 0.8.23",
- "tracing",
  "tracing-subscriber",
  "walkdir",
 ]

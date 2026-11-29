@@ -39,7 +39,13 @@ pub struct ScanArgs {
     pub no_recursive: bool,
 
     /// Streaming decompression of `.zip` and `.gz` archives (`SCAN-9`).
-    #[arg(long, default_value_t = true)]
+    #[arg(
+        long,
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_value_t = true,
+        default_missing_value = "true"
+    )]
     pub include_archives: bool,
 
     /// Exclude glob pattern(s) (can be repeated or comma-separated).
@@ -60,7 +66,13 @@ pub struct ScanArgs {
     pub group_by: Option<String>,
 
     /// Validate `BHS..BTS` batch message counts against `BTS-1` (`SCAN-5`, `D-20`).
-    #[arg(long, default_value_t = true)]
+    #[arg(
+        long,
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_value_t = true,
+        default_missing_value = "true"
+    )]
     pub check_batches: bool,
 
     /// Check for duplicate MSH-10 control IDs within each file and across the scan (`SCAN-12`).
@@ -173,6 +185,7 @@ pub fn execute_scan_command(args: &ScanArgs) -> Result<(Vec<u8>, i32), String> {
         root_dir: args.dir.clone(),
         extension_patterns,
         recursive: !args.no_recursive && args.recursive,
+        scan_archives: args.include_archives,
         exclude_globs,
         min_file_size: args.min_size,
         max_file_size: args.max_size,
@@ -184,7 +197,12 @@ pub fn execute_scan_command(args: &ScanArgs) -> Result<(Vec<u8>, i32), String> {
     };
 
     let cancel = AtomicBool::new(false);
-    let report = scan_directory(&cfg, &cancel, |_| {}).map_err(|e| e.to_string())?;
+    let mut report = scan_directory(&cfg, &cancel, |_| {}).map_err(|e| e.to_string())?;
+    if !args.check_batches {
+        for f in &mut report.files {
+            f.batch_mismatches.clear();
+        }
+    }
 
     let formatted = match args.format {
         OutputFormat::Table => report.format_table().into_bytes(),

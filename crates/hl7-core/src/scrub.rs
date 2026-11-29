@@ -128,18 +128,20 @@ pub fn count_custom_phi_matches(records: &[Record], rules: &[CustomPhiRule]) -> 
                 continue;
             }
             let tag = [seg_bytes[0], seg_bytes[1], seg_bytes[2]];
-            if tag == *b"MSH" || tag == *b"FHS" || tag == *b"BHS" {
-                continue;
-            }
+            let is_header = tag == *b"MSH" || tag == *b"FHS" || tag == *b"BHS";
             let fields: Vec<String> = seg_bytes[4..]
                 .split(|&b| b == delims.field)
                 .map(|b| charset.decode_display(b).into_owned())
                 .collect();
             for addr in &parsed_rules {
-                if addr.segment != tag {
+                if addr.segment != tag || addr.is_header_delimiter_field() {
                     continue;
                 }
-                let f_idx = usize::from(addr.field.get().saturating_sub(1));
+                let f_idx = if is_header {
+                    usize::from(addr.field.get().saturating_sub(2))
+                } else {
+                    usize::from(addr.field.get().saturating_sub(1))
+                };
                 let Some(field_val) = fields.get(f_idx) else {
                     continue;
                 };
@@ -307,125 +309,147 @@ impl PhiScrubber {
                 continue;
             }
             let tag = [seg_bytes[0], seg_bytes[1], seg_bytes[2]];
-            if tag == *b"MSH" || tag == *b"FHS" || tag == *b"BHS" || seg_bytes[3] != delims.field {
+            if seg_bytes[3] != delims.field {
                 scrubbed_segments.push(seg_bytes.to_vec());
                 continue;
             }
+            let is_header = tag == *b"MSH" || tag == *b"FHS" || tag == *b"BHS";
 
             let mut fields: Vec<String> = seg_bytes[4..]
                 .split(|&b| b == delims.field)
                 .map(|b| charset.decode_display(b).into_owned())
                 .collect();
 
-            match &tag {
-                b"PID" => {
-                    self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 3, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 4, delims, &mut sweep_tokens);
-                    self.scrub_xpn_field(&mut fields, 5, delims, &mut sweep_tokens);
-                    self.scrub_dob_field(&mut fields, 7, patient_key.as_deref(), &mut sweep_tokens);
-                    self.scrub_xpn_field(&mut fields, 9, delims, &mut sweep_tokens);
-                    self.scrub_xad_field(&mut fields, 11, delims, &mut sweep_tokens);
-                    self.scrub_scalar_id_field(&mut fields, 12, None);
-                    self.scrub_xtn_field(&mut fields, 13, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 14, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 18, delims, &mut sweep_tokens);
-                    self.scrub_scalar_id_field(&mut fields, 19, Some(&mut sweep_tokens));
+            if !is_header {
+                match &tag {
+                    b"PID" => {
+                        self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 3, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 4, delims, &mut sweep_tokens);
+                        self.scrub_xpn_field(&mut fields, 5, delims, &mut sweep_tokens);
+                        self.scrub_xpn_field(&mut fields, 6, delims, &mut sweep_tokens);
+                        self.scrub_dob_field(
+                            &mut fields,
+                            7,
+                            patient_key.as_deref(),
+                            &mut sweep_tokens,
+                        );
+                        self.scrub_xpn_field(&mut fields, 9, delims, &mut sweep_tokens);
+                        self.scrub_xad_field(&mut fields, 11, delims, &mut sweep_tokens);
+                        self.scrub_scalar_id_field(&mut fields, 12, None);
+                        self.scrub_xtn_field(&mut fields, 13, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 14, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 18, delims, &mut sweep_tokens);
+                        self.scrub_scalar_id_field(&mut fields, 19, Some(&mut sweep_tokens));
+                        self.scrub_cx_id_field(&mut fields, 20, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 21, delims, &mut sweep_tokens);
+                    }
+                    b"PV1" => {
+                        self.scrub_cx_id_field(&mut fields, 19, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 50, delims, &mut sweep_tokens);
+                    }
+                    b"ORC" => {
+                        self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 3, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 4, delims, &mut sweep_tokens);
+                    }
+                    b"OBR" => {
+                        self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 3, delims, &mut sweep_tokens);
+                    }
+                    b"TXA" => {
+                        self.scrub_cx_id_field(&mut fields, 12, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 13, delims, &mut sweep_tokens);
+                    }
+                    b"SCH" => {
+                        self.scrub_cx_id_field(&mut fields, 1, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 5, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 13, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 17, delims, &mut sweep_tokens);
+                    }
+                    b"RXE" => {
+                        // Preserve RXE-2 (Give Code / NDC / RxNorm); scrub RXE-15 Prescription Number.
+                        self.scrub_scalar_id_field(&mut fields, 15, Some(&mut sweep_tokens));
+                    }
+                    b"RXD" => {
+                        // Preserve RXD-2 (Dispense/Give Code / NDC / RxNorm); scrub RXD-7 Prescription Number.
+                        self.scrub_scalar_id_field(&mut fields, 7, Some(&mut sweep_tokens));
+                    }
+                    b"FT1" => {
+                        // Scrub FT1-2 Transaction ID & FT1-3 Batch ID; preserve FT1-6, FT1-7, FT1-10..12, FT1-19, FT1-25.
+                        self.scrub_scalar_id_field(&mut fields, 2, Some(&mut sweep_tokens));
+                        self.scrub_scalar_id_field(&mut fields, 3, Some(&mut sweep_tokens));
+                    }
+                    b"NK1" => {
+                        self.scrub_xpn_field(&mut fields, 2, delims, &mut sweep_tokens);
+                        self.scrub_xad_field(&mut fields, 4, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 5, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 6, delims, &mut sweep_tokens);
+                    }
+                    b"GT1" => {
+                        self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
+                        self.scrub_xpn_field(&mut fields, 3, delims, &mut sweep_tokens);
+                        self.scrub_xpn_field(&mut fields, 4, delims, &mut sweep_tokens);
+                        self.scrub_xad_field(&mut fields, 5, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 6, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 7, delims, &mut sweep_tokens);
+                        self.scrub_dob_field(
+                            &mut fields,
+                            8,
+                            patient_key.as_deref(),
+                            &mut sweep_tokens,
+                        );
+                        self.scrub_scalar_id_field(&mut fields, 12, Some(&mut sweep_tokens));
+                        self.scrub_org_name_field(&mut fields, 16, delims, &mut sweep_tokens);
+                        self.scrub_xad_field(&mut fields, 17, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 18, delims, &mut sweep_tokens);
+                    }
+                    b"IN1" => {
+                        // Preserve IN1-3 / IN1-4 payer ID/name; scrub member/group/employer/insured PHI.
+                        self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
+                        self.scrub_org_name_field(&mut fields, 9, delims, &mut sweep_tokens);
+                        self.scrub_cx_id_field(&mut fields, 10, delims, &mut sweep_tokens);
+                        self.scrub_org_name_field(&mut fields, 11, delims, &mut sweep_tokens);
+                        self.scrub_xpn_field(&mut fields, 16, delims, &mut sweep_tokens);
+                        self.scrub_dob_field(
+                            &mut fields,
+                            18,
+                            patient_key.as_deref(),
+                            &mut sweep_tokens,
+                        );
+                        self.scrub_xad_field(&mut fields, 19, delims, &mut sweep_tokens);
+                        self.scrub_scalar_id_field(&mut fields, 36, Some(&mut sweep_tokens));
+                        self.scrub_cx_id_field(&mut fields, 49, delims, &mut sweep_tokens);
+                    }
+                    b"IN2" => {
+                        self.scrub_cx_id_field(&mut fields, 1, delims, &mut sweep_tokens);
+                        self.scrub_scalar_id_field(&mut fields, 2, Some(&mut sweep_tokens));
+                        self.scrub_scalar_id_field(&mut fields, 6, Some(&mut sweep_tokens));
+                        self.scrub_xpn_field(&mut fields, 8, delims, &mut sweep_tokens);
+                        self.scrub_scalar_id_field(&mut fields, 9, Some(&mut sweep_tokens));
+                        self.scrub_cx_id_field(&mut fields, 61, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 63, delims, &mut sweep_tokens);
+                        self.scrub_xtn_field(&mut fields, 64, delims, &mut sweep_tokens);
+                    }
+                    b"IN3" => {
+                        self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
+                    }
+                    b"ACC" => {
+                        self.scrub_org_name_field(&mut fields, 3, delims, &mut sweep_tokens);
+                        self.scrub_xad_field(&mut fields, 11, delims, &mut sweep_tokens);
+                    }
+                    b"BLG" => {
+                        self.scrub_cx_id_field(&mut fields, 3, delims, &mut sweep_tokens);
+                    }
+                    b"MRG" => {
+                        for f in 1..=6 {
+                            self.scrub_cx_id_field(&mut fields, f, delims, &mut sweep_tokens);
+                        }
+                        self.scrub_xpn_field(&mut fields, 7, delims, &mut sweep_tokens);
+                    }
+                    _ => {}
                 }
-                b"PV1" => {
-                    self.scrub_cx_id_field(&mut fields, 19, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 50, delims, &mut sweep_tokens);
-                }
-                b"ORC" => {
-                    self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 3, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 4, delims, &mut sweep_tokens);
-                }
-                b"OBR" => {
-                    self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 3, delims, &mut sweep_tokens);
-                }
-                b"TXA" => {
-                    self.scrub_cx_id_field(&mut fields, 12, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 13, delims, &mut sweep_tokens);
-                }
-                b"SCH" => {
-                    self.scrub_cx_id_field(&mut fields, 1, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 5, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 13, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 17, delims, &mut sweep_tokens);
-                }
-                b"RXE" => {
-                    // Preserve RXE-2 (Give Code / NDC / RxNorm); scrub RXE-15 Prescription Number.
-                    self.scrub_scalar_id_field(&mut fields, 15, Some(&mut sweep_tokens));
-                }
-                b"RXD" => {
-                    // Preserve RXD-2 (Dispense/Give Code / NDC / RxNorm); scrub RXD-7 Prescription Number.
-                    self.scrub_scalar_id_field(&mut fields, 7, Some(&mut sweep_tokens));
-                }
-                b"FT1" => {
-                    // Scrub FT1-2 Transaction ID & FT1-3 Batch ID; preserve FT1-6, FT1-7, FT1-10..12, FT1-19, FT1-25.
-                    self.scrub_scalar_id_field(&mut fields, 2, Some(&mut sweep_tokens));
-                    self.scrub_scalar_id_field(&mut fields, 3, Some(&mut sweep_tokens));
-                }
-                b"NK1" => {
-                    self.scrub_xpn_field(&mut fields, 2, delims, &mut sweep_tokens);
-                    self.scrub_xad_field(&mut fields, 4, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 5, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 6, delims, &mut sweep_tokens);
-                }
-                b"GT1" => {
-                    self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
-                    self.scrub_xpn_field(&mut fields, 3, delims, &mut sweep_tokens);
-                    self.scrub_xpn_field(&mut fields, 4, delims, &mut sweep_tokens);
-                    self.scrub_xad_field(&mut fields, 5, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 6, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 7, delims, &mut sweep_tokens);
-                    self.scrub_dob_field(&mut fields, 8, patient_key.as_deref(), &mut sweep_tokens);
-                    self.scrub_scalar_id_field(&mut fields, 12, Some(&mut sweep_tokens));
-                    self.scrub_org_name_field(&mut fields, 16, delims, &mut sweep_tokens);
-                    self.scrub_xad_field(&mut fields, 17, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 18, delims, &mut sweep_tokens);
-                }
-                b"IN1" => {
-                    // Preserve IN1-3 / IN1-4 payer ID/name; scrub member/group/employer/insured PHI.
-                    self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
-                    self.scrub_org_name_field(&mut fields, 9, delims, &mut sweep_tokens);
-                    self.scrub_cx_id_field(&mut fields, 10, delims, &mut sweep_tokens);
-                    self.scrub_org_name_field(&mut fields, 11, delims, &mut sweep_tokens);
-                    self.scrub_xpn_field(&mut fields, 16, delims, &mut sweep_tokens);
-                    self.scrub_dob_field(
-                        &mut fields,
-                        18,
-                        patient_key.as_deref(),
-                        &mut sweep_tokens,
-                    );
-                    self.scrub_xad_field(&mut fields, 19, delims, &mut sweep_tokens);
-                    self.scrub_scalar_id_field(&mut fields, 36, Some(&mut sweep_tokens));
-                    self.scrub_cx_id_field(&mut fields, 49, delims, &mut sweep_tokens);
-                }
-                b"IN2" => {
-                    self.scrub_cx_id_field(&mut fields, 1, delims, &mut sweep_tokens);
-                    self.scrub_scalar_id_field(&mut fields, 2, Some(&mut sweep_tokens));
-                    self.scrub_scalar_id_field(&mut fields, 6, Some(&mut sweep_tokens));
-                    self.scrub_xpn_field(&mut fields, 8, delims, &mut sweep_tokens);
-                    self.scrub_scalar_id_field(&mut fields, 9, Some(&mut sweep_tokens));
-                    self.scrub_cx_id_field(&mut fields, 61, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 63, delims, &mut sweep_tokens);
-                    self.scrub_xtn_field(&mut fields, 64, delims, &mut sweep_tokens);
-                }
-                b"IN3" => {
-                    self.scrub_cx_id_field(&mut fields, 2, delims, &mut sweep_tokens);
-                }
-                b"ACC" => {
-                    self.scrub_org_name_field(&mut fields, 3, delims, &mut sweep_tokens);
-                    self.scrub_xad_field(&mut fields, 11, delims, &mut sweep_tokens);
-                }
-                b"BLG" => {
-                    self.scrub_cx_id_field(&mut fields, 3, delims, &mut sweep_tokens);
-                }
-                _ => {}
             }
 
             // Evaluate any user-configured custom PHI path rules (`extra_paths`) matching this segment.
@@ -436,7 +460,14 @@ impl PhiScrubber {
                 if addr.segment != tag || addr.is_header_delimiter_field() {
                     continue;
                 }
-                self.apply_custom_phi_rule(&mut fields, addr, rule.mode, delims, &mut sweep_tokens);
+                self.apply_custom_phi_rule(
+                    &mut fields,
+                    is_header,
+                    addr,
+                    rule.mode,
+                    delims,
+                    &mut sweep_tokens,
+                );
             }
 
             scrubbed_segments.push(join_segment(&tag, delims.field, &fields));
@@ -452,12 +483,17 @@ impl PhiScrubber {
     fn apply_custom_phi_rule(
         &self,
         fields: &mut [String],
+        is_header: bool,
         addr: FieldAddress,
         mode: CustomPhiMode,
         delims: Delimiters,
         sweep_tokens: &mut BTreeMap<String, String>,
     ) {
-        let f_idx = usize::from(addr.field.get().saturating_sub(1));
+        let f_idx = if is_header {
+            usize::from(addr.field.get().saturating_sub(2))
+        } else {
+            usize::from(addr.field.get().saturating_sub(1))
+        };
         let Some(field) = fields.get_mut(f_idx) else {
             return;
         };
@@ -1044,20 +1080,24 @@ impl PhiScrubber {
             return;
         }
         let orig = val.clone();
+        let orig_trimmed = orig.trim();
         let synth = self.shift_dob(&orig, patient_key);
-        if orig.len() >= 8 && synth.len() >= 8 && orig != synth {
-            let o8 = &orig[..8];
+        if orig_trimmed.len() >= 8
+            && synth.len() >= 8
+            && orig_trimmed != synth
+            && orig_trimmed.as_bytes()[..8].iter().all(u8::is_ascii_digit)
+            && synth.as_bytes()[..8].iter().all(u8::is_ascii_digit)
+        {
+            let o8 = &orig_trimmed[..8];
             let s8 = &synth[..8];
             record_sweep_token(sweep, o8, s8);
-            if o8.bytes().all(|b| b.is_ascii_digit()) && s8.bytes().all(|b| b.is_ascii_digit()) {
-                // Also capture ISO (`YYYY-MM-DD`) and US (`MM/DD/YYYY`) formatted DOB variants
-                let o_iso = format!("{}-{}-{}", &o8[0..4], &o8[4..6], &o8[6..8]);
-                let s_iso = format!("{}-{}-{}", &s8[0..4], &s8[4..6], &s8[6..8]);
-                record_sweep_token(sweep, &o_iso, &s_iso);
-                let o_us = format!("{}/{}/{}", &o8[4..6], &o8[6..8], &o8[0..4]);
-                let s_us = format!("{}/{}/{}", &s8[4..6], &s8[6..8], &s8[0..4]);
-                record_sweep_token(sweep, &o_us, &s_us);
-            }
+            // Also capture ISO (`YYYY-MM-DD`) and US (`MM/DD/YYYY`) formatted DOB variants
+            let o_iso = format!("{}-{}-{}", &o8[0..4], &o8[4..6], &o8[6..8]);
+            let s_iso = format!("{}-{}-{}", &s8[0..4], &s8[4..6], &s8[6..8]);
+            record_sweep_token(sweep, &o_iso, &s_iso);
+            let o_us = format!("{}/{}/{}", &o8[4..6], &o8[6..8], &o8[0..4]);
+            let s_us = format!("{}/{}/{}", &s8[4..6], &s8[6..8], &s8[0..4]);
+            record_sweep_token(sweep, &o_us, &s_us);
         }
         *val = synth;
     }
@@ -1156,6 +1196,11 @@ impl PhiScrubber {
                         *c3 = synth;
                     }
                 }
+                if let Some(c5) = comps.get_mut(5) {
+                    if !c5.is_empty() {
+                        *c5 = "555".to_string();
+                    }
+                }
                 if let Some(c6) = comps.get_mut(6) {
                     if !c6.is_empty() {
                         let orig = c6.clone();
@@ -1164,6 +1209,16 @@ impl PhiScrubber {
                             record_sweep_token(sweep, &orig, &synth);
                         }
                         *c6 = synth;
+                    }
+                }
+                if let Some(c11) = comps.get_mut(11) {
+                    if !c11.is_empty() {
+                        let orig = c11.clone();
+                        let synth = self.map_phone(&orig);
+                        if orig.chars().filter(char::is_ascii_digit).count() >= 7 {
+                            record_sweep_token(sweep, &orig, &synth);
+                        }
+                        *c11 = synth;
                     }
                 }
                 comps.join(&comp_ch.to_string())

@@ -62,8 +62,9 @@ pub use filter::{
 };
 pub use io::{
     list_zip_entries, load_file, load_file_with_limit, load_files, load_from_bytes,
-    load_zip_entries, load_zip_entries_with_limit, parse_batch_with_limit, save_records_atomic,
+    load_zip_entries, load_zip_entries_with_limit, save_records_atomic,
     save_selected_records_atomic, FileFilterList, LoadProgress, MultiLoadOutput, SaveOptions,
+    MAX_DECOMPRESSED_BYTES,
 };
 pub use memory::{
     estimate_file_set_metrics, format_memory_bytes, MemoryBudget, AST_EXPANSION_FACTOR,

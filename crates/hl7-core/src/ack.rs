@@ -145,7 +145,7 @@ pub fn build_hl7_ack(
     let cs = delims.component;
 
     // Best-effort extraction of MSH fields from the first segment.
-    let first_seg = match inbound_bytes.split(|&b| b == b'\r').next() {
+    let first_seg = match inbound_bytes.split(|&b| b == b'\r' || b == b'\n').next() {
         Some(s) => s,
         None => inbound_bytes,
     };

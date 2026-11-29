@@ -611,6 +611,9 @@ impl NetworkPanelState {
         self.progress_resets = 0;
         self.last_result = "Starting...".to_string();
         self.sender_status_or_error = None;
+        if let Some(prev) = self.sender_cmd_tx.take() {
+            let _ = prev.send(SenderCommand::Stop);
+        }
         self.sender_cmd_tx = Some(cmd_tx);
 
         // Bridge background events so `ctx.request_repaint()` wakes egui immediately (G-5).
@@ -686,6 +689,9 @@ impl NetworkPanelState {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (bridge_tx, bridge_rx) = mpsc::unbounded_channel();
 
+        if let Some(prev) = self.listener_cmd_tx.take() {
+            let _ = prev.send(ListenerCommand::Stop);
+        }
         self.listener_cmd_tx = Some(cmd_tx);
         self.listener_ev_rx = Some(bridge_rx);
         self.listener_status_or_error = None;

@@ -194,11 +194,33 @@ impl AppSettings {
     }
 
     /// Load settings from `path`, falling back to defaults if absent or invalid.
+    ///
+    /// If `path` exists but fails to parse, backs it up to `<path>.bak` and logs a warning
+    /// so subsequent saves do not silently destroy user rules.
     pub fn load_from(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| toml::from_str(&s).ok())
-            .unwrap_or_default()
+        match std::fs::read_to_string(path) {
+            Ok(s) => match toml::from_str(&s) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    let backup = path.with_extension("toml.bak");
+                    let _ = std::fs::copy(path, &backup);
+                    tracing::warn!(
+                        "Failed to parse settings at {} ({err}); backed up to {} and using defaults.",
+                        path.display(),
+                        backup.display()
+                    );
+                    Self::default()
+                }
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(err) => {
+                tracing::warn!(
+                    "Failed to read settings at {} ({err}); using defaults.",
+                    path.display()
+                );
+                Self::default()
+            }
+        }
     }
 
     /// Load settings from the platform config directory.
@@ -208,13 +230,18 @@ impl AppSettings {
             .unwrap_or_default()
     }
 
-    /// Persist settings to `path` as TOML (G-6).
+    /// Persist settings atomically to `path` as TOML (G-6).
     pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent)?;
         let body = toml::to_string_pretty(self)?;
-        std::fs::write(path, body)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+        std::io::Write::write_all(&mut tmp, body.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(path).map_err(|e| e.error)?;
         Ok(())
     }
 

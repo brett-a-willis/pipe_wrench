@@ -16,16 +16,12 @@ hl7-core.workspace = true
 memchr.workspace = true
 rustls.workspace = true
 rustls-pemfile.workspace = true
-rustls-pki-types.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-time.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-util.workspace = true
-uuid.workspace = true
 
 [dev-dependencies]
-proptest.workspace = true
 rcgen = "0.13"
 tempfile.workspace = true

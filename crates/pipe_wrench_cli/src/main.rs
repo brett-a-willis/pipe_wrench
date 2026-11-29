@@ -29,7 +29,7 @@ fn main() {
         Ok(c) => c,
         Err(e) => {
             let _ = e.print();
-            std::process::exit(1);
+            std::process::exit(if e.exit_code() == 0 { 0 } else { 1 });
         }
     };
 

@@ -157,6 +157,7 @@ pub struct InboundFrame {
 pub struct MllpCodec {
     envelope: MllpEnvelope,
     max_frame_bytes: usize,
+    scan_offset: usize,
 }
 
 impl Default for MllpCodec {
@@ -171,6 +172,7 @@ impl MllpCodec {
         Self {
             envelope,
             max_frame_bytes,
+            scan_offset: 0,
         }
     }
 
@@ -231,29 +233,40 @@ impl Decoder for MllpCodec {
         let ed = self.envelope.end_data;
         let eb = self.envelope.end_block;
 
-        // Search for ED + EB sequence in the buffer.
+        // Search for ED + EB sequence starting from scan_offset to keep decode O(n).
         let mut terminator_pos = None;
-        for i in 0..src.len().saturating_sub(1) {
-            if src[i] == ed && src[i + 1] == eb {
-                terminator_pos = Some(i);
+        let mut search_pos = self.scan_offset.min(src.len().saturating_sub(1));
+        while search_pos + 1 < src.len() {
+            let Some(rel) = memchr::memchr(ed, &src[search_pos..src.len() - 1]) else {
+                break;
+            };
+            let idx = search_pos + rel;
+            if src[idx + 1] == eb {
+                terminator_pos = Some(idx);
                 break;
             }
+            search_pos = idx + 1;
         }
 
         let term_idx = match terminator_pos {
-            Some(pos) => pos,
+            Some(pos) => {
+                self.scan_offset = 0;
+                pos
+            }
             None => {
                 // Check if buffer exceeded max_frame_bytes without finding terminator.
                 if src.len() > self.max_frame_bytes {
                     let actual = src.len();
                     let raw_preview = format_raw_byte_preview(src, MAX_RAW_PREVIEW_BYTES);
                     src.clear();
+                    self.scan_offset = 0;
                     return Err(NetError::FrameTooLarge {
                         max_bytes: self.max_frame_bytes,
                         actual_bytes: actual,
                         raw_preview,
                     });
                 }
+                self.scan_offset = src.len().saturating_sub(1);
                 return Ok(None);
             }
         };
@@ -305,6 +318,7 @@ impl Decoder for MllpCodec {
         let reason = classify_malformed_bytes(buf, self.envelope, "EOF");
         let raw_preview = format_raw_byte_preview(buf, MAX_RAW_PREVIEW_BYTES);
         buf.clear();
+        self.scan_offset = 0;
         Err(NetError::MalformedFrame {
             reason,
             raw_preview,

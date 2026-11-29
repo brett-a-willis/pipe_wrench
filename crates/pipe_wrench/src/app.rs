@@ -147,7 +147,7 @@ impl PipeWrenchApp {
 
     /// Construct the window title including dirty marker `*` and `"(sorted)"` indicator (`SORT-1`, `FS-8`).
     pub fn window_title(&self) -> String {
-        let dirty = if self.state.undo_stack.is_dirty() {
+        let dirty = if self.state.has_unsaved_changes() {
             "*"
         } else {
             ""
@@ -184,7 +184,7 @@ impl PipeWrenchApp {
 
     fn prompt_open_files(&mut self, ctx: &Context) {
         if let Some(paths) = self.build_open_file_dialog().pick_files() {
-            if self.state.undo_stack.is_dirty() {
+            if self.state.has_unsaved_changes() {
                 self.state.pending_unsaved_action = Some(PendingUnsavedAction::OpenFiles(paths));
             } else {
                 self.state.request_open_files_with_guardrail(
@@ -769,7 +769,7 @@ impl PipeWrenchApp {
                     .clicked()
                 {
                     ui.close_menu();
-                    if self.state.undo_stack.is_dirty() {
+                    if self.state.has_unsaved_changes() {
                         self.state.pending_unsaved_action =
                             Some(PendingUnsavedAction::PasteReplace);
                     } else {
@@ -3348,7 +3348,7 @@ impl PipeWrenchApp {
                 .collect()
         });
         if !dropped_paths.is_empty() {
-            if self.state.undo_stack.is_dirty() {
+            if self.state.has_unsaved_changes() {
                 self.state.pending_unsaved_action =
                     Some(PendingUnsavedAction::OpenFiles(dropped_paths));
             } else {
@@ -3369,7 +3369,7 @@ impl PipeWrenchApp {
 
         // FS-8: Intercept window close when document has unsaved changes.
         if ctx.input(|i| i.viewport().close_requested())
-            && self.state.undo_stack.is_dirty()
+            && self.state.has_unsaved_changes()
             && !self.allow_exit
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -3664,10 +3664,7 @@ fn open_in_external_editor_or_os(
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", ""])
-            .arg(path)
-            .spawn();
+        let _ = std::process::Command::new("explorer").arg(path).spawn();
     }
     #[cfg(target_os = "macos")]
     {

@@ -167,6 +167,10 @@ pub fn load_zip_entries(
     load_zip_entries_with_limit(path, entry_names, config, cancel, None)
 }
 
+/// Maximum decompressed bytes read from a single `.gz` or `.zip` entry (512 MiB) to guard against
+/// zip/gzip decompression bombs.
+pub const MAX_DECOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;
+
 /// Bounded variant of [`load_zip_entries`] that stops after parsing `max_messages` total records.
 pub fn load_zip_entries_with_limit(
     path: &Path,
@@ -224,8 +228,12 @@ pub fn load_zip_entries_with_limit(
             path: path.to_path_buf(),
             message: e.to_string(),
         })?;
-        let out =
-            load_records_from_reader_with_limit(BufReader::new(entry), config, cancel, remaining)?;
+        let out = load_records_from_reader_with_limit(
+            BufReader::new(std::io::Read::take(entry, MAX_DECOMPRESSED_BYTES)),
+            config,
+            cancel,
+            remaining,
+        )?;
         combined_summary.bytes_read += out.summary.bytes_read;
         combined_summary.saw_non_hl7 |= out.summary.saw_non_hl7;
         combined_summary.saw_mllp_envelope |= out.summary.saw_mllp_envelope;
@@ -281,7 +289,7 @@ pub fn load_file_with_limit(
         })?;
         let decoder = GzDecoder::new(file);
         return Ok(load_records_from_reader_with_limit(
-            BufReader::new(decoder),
+            BufReader::new(std::io::Read::take(decoder, MAX_DECOMPRESSED_BYTES)),
             config,
             cancel,
             max_messages,
@@ -303,21 +311,6 @@ pub fn load_file_with_limit(
         BufReader::new(file),
         config,
         cancel,
-        max_messages,
-    )?)
-}
-
-/// Parse an in-memory HL7 byte batch with an optional upper bound on the number of parsed messages.
-pub fn parse_batch_with_limit(
-    bytes: &[u8],
-    config: ScannerConfig,
-    max_messages: Option<usize>,
-) -> Result<LoadOutput, IoError> {
-    let cancel = AtomicBool::new(false);
-    Ok(load_records_from_reader_with_limit(
-        BufReader::new(std::io::Cursor::new(bytes)),
-        config,
-        &cancel,
         max_messages,
     )?)
 }

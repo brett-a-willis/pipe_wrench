@@ -8,7 +8,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 authors = ["Brett Willis"]
@@ -38,7 +38,6 @@ toml = "0.8"
 rustls = "0.23"
 tokio-rustls = "0.26"
 rustls-pemfile = "2"
-rustls-pki-types = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 eframe = "0.31"
 egui = "0.31"

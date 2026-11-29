@@ -844,9 +844,25 @@ fn scan_candidate_file(
             }
 
             let entry_size = entry.size();
+            if let Some(max_sz) = config.max_file_size {
+                if entry_size > max_sz {
+                    let display = format!("{rel_display}!{entry_name}");
+                    zip_results.push(skipped_result(
+                        &display,
+                        path,
+                        entry_size,
+                        modified_unix_secs,
+                        format!("over max size ({entry_size} > {max_sz})"),
+                    ));
+                    continue;
+                }
+            }
+            let max_decompressed = config
+                .max_file_size
+                .unwrap_or(crate::io::MAX_DECOMPRESSED_BYTES);
             let display = format!("{rel_display}!{entry_name}");
             let res = match scan_reader(
-                BufReader::new(entry),
+                BufReader::new(std::io::Read::take(entry, max_decompressed)),
                 display.clone(),
                 path.to_path_buf(),
                 Some(entry_name),
@@ -884,8 +900,11 @@ fn scan_candidate_file(
             }
         };
         let decoder = GzDecoder::new(file);
+        let max_decompressed = config
+            .max_file_size
+            .unwrap_or(crate::io::MAX_DECOMPRESSED_BYTES);
         let res = match scan_reader(
-            BufReader::new(decoder),
+            BufReader::new(std::io::Read::take(decoder, max_decompressed)),
             rel_display.to_string(),
             path.to_path_buf(),
             None,
@@ -1193,7 +1212,9 @@ fn extract_msh_field(msh_line: &[u8], delims: Delimiters, field_num: u16) -> Opt
     }
     match field_num {
         1 => msh_line.get(3..4),
-        2 => msh_line.get(4..8),
+        2 => msh_line
+            .get(4..)
+            .and_then(|b| b.split(|&x| x == delims.field).next()),
         n if n >= 3 => msh_line
             .get(4..)?
             .split(|&b| b == delims.field)

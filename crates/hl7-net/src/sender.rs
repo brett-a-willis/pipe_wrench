@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::ServerName;
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
@@ -329,54 +328,58 @@ pub fn prepare_outgoing_record(
     let delims = Delimiters::from_header_bytes(raw_bytes).unwrap_or(Delimiters::STANDARD);
     let fs = delims.field;
 
-    let mut segments: Vec<Vec<u8>> = raw_bytes
-        .split(|&b| b == b'\r')
-        .map(|s| s.to_vec())
-        .collect();
+    // Split only the first segment at the first `\r` or `\n`, preserving the rest verbatim.
+    let first_end = raw_bytes
+        .iter()
+        .position(|&b| b == b'\r' || b == b'\n')
+        .unwrap_or(raw_bytes.len());
+    let first_seg = &raw_bytes[..first_end];
+    let rest = &raw_bytes[first_end..];
 
     let mut control_id = String::new();
+    let mut new_first_seg: Option<Vec<u8>> = None;
 
-    if let Some(first_seg) = segments.first_mut() {
-        if first_seg.len() >= 9 && &first_seg[0..3] == b"MSH" && first_seg[8] == fs {
-            let mut fields: Vec<Vec<u8>> = first_seg[9..]
-                .split(|&b| b == fs)
-                .map(|f| f.to_vec())
-                .collect();
+    if first_seg.len() >= 9 && &first_seg[0..3] == b"MSH" && first_seg[8] == fs {
+        let mut fields: Vec<Vec<u8>> = first_seg[9..]
+            .split(|&b| b == fs)
+            .map(|f| f.to_vec())
+            .collect();
 
-            // MSH-7 is index 4 (7 - 3)
-            if refresh_timestamp && fields.len() > 4 {
-                fields[4] = current_hl7_timestamp().into_bytes();
-            }
-
-            // MSH-10 is index 7 (10 - 3)
-            if fields.len() > 7 {
-                if rewrite_control_id {
-                    let new_id = generate_unique_control_id();
-                    fields[7] = new_id.as_bytes().to_vec();
-                    control_id = new_id;
-                } else {
-                    control_id = String::from_utf8_lossy(&fields[7]).to_string();
-                }
-            }
-
-            let mut new_msh = first_seg[..9].to_vec();
-            for (i, f) in fields.iter().enumerate() {
-                if i > 0 {
-                    new_msh.push(fs);
-                }
-                new_msh.extend_from_slice(f);
-            }
-            *first_seg = new_msh;
+        // MSH-7 is index 4 (7 - 3)
+        if refresh_timestamp && fields.len() > 4 {
+            fields[4] = current_hl7_timestamp().into_bytes();
         }
+
+        // MSH-10 is index 7 (10 - 3)
+        if fields.len() > 7 {
+            if rewrite_control_id {
+                let new_id = generate_unique_control_id();
+                fields[7] = new_id.as_bytes().to_vec();
+                control_id = new_id;
+            } else {
+                control_id = String::from_utf8_lossy(&fields[7]).to_string();
+            }
+        }
+
+        let mut new_msh = first_seg[..9].to_vec();
+        for (i, f) in fields.iter().enumerate() {
+            if i > 0 {
+                new_msh.push(fs);
+            }
+            new_msh.extend_from_slice(f);
+        }
+        new_first_seg = Some(new_msh);
     }
 
-    let mut out = Vec::with_capacity(raw_bytes.len());
-    for (i, s) in segments.iter().enumerate() {
-        if i > 0 {
-            out.push(b'\r');
+    let out = match new_first_seg {
+        Some(msh) => {
+            let mut buf = Vec::with_capacity(msh.len() + rest.len());
+            buf.extend_from_slice(&msh);
+            buf.extend_from_slice(rest);
+            buf
         }
-        out.extend_from_slice(s);
-    }
+        None => raw_bytes.to_vec(),
+    };
 
     (out, control_id)
 }
@@ -451,7 +454,16 @@ async fn connect_client_stream(profile: &SenderProfile) -> Result<ClientFramedSt
             .map_err(|_| NetError::Io(MSG_UNABLE_TO_CONNECT.to_string()))?;
         let tls_stream = match timeout(connect_dur, connector.connect(server_name, tcp)).await {
             Ok(Ok(s)) => s,
-            _ => return Err(NetError::Io(MSG_UNABLE_TO_CONNECT.to_string())),
+            Ok(Err(e)) => {
+                return Err(NetError::Io(format!(
+                    "{MSG_UNABLE_TO_CONNECT} (TLS error: {e})"
+                )));
+            }
+            Err(_) => {
+                return Err(NetError::Io(format!(
+                    "{MSG_UNABLE_TO_CONNECT} (TLS handshake timed out)"
+                )));
+            }
         };
         Ok(ClientFramedStream::Tls {
             framed: Box::new(Framed::new(tls_stream, codec)),
@@ -592,10 +604,9 @@ pub async fn run_sender(
                     tokio::select! {
                         cmd = cmd_rx.recv() => {
                             match cmd {
-                                Some(SenderCommand::Stop) => break WaitOutcome::Stopped,
+                                Some(SenderCommand::Stop) | None => break WaitOutcome::Stopped,
                                 Some(SenderCommand::Pause) => paused = true,
                                 Some(SenderCommand::Resume) => paused = false,
-                                None => {}
                             }
                         }
                         frame = stream.next_frame() => break WaitOutcome::Frame(frame),
@@ -908,30 +919,26 @@ async fn connect_or_cancel(
     cmd_rx: &mut mpsc::UnboundedReceiver<SenderCommand>,
     event_tx: &mpsc::UnboundedSender<SenderEvent>,
 ) -> Result<Option<ClientFramedStream>, NetError> {
-    tokio::select! {
-        cmd = cmd_rx.recv() => {
-            if matches!(cmd, Some(SenderCommand::Stop)) {
-                let _ = event_tx.send(SenderEvent::StateChanged(SenderState::Idle));
-                let _ = event_tx.send(SenderEvent::Finished { sent: 0, skipped: 0 });
-                return Ok(None);
-            }
-            match connect_client_stream(profile).await {
-                Ok(s) => Ok(Some(s)),
-                Err(e) => {
-                    let _ = event_tx.send(SenderEvent::StatusMessage(MSG_UNABLE_TO_CONNECT.to_string()));
+    let connect_fut = connect_client_stream(profile);
+    tokio::pin!(connect_fut);
+    loop {
+        tokio::select! {
+            cmd = cmd_rx.recv() => {
+                if matches!(cmd, Some(SenderCommand::Stop) | None) {
                     let _ = event_tx.send(SenderEvent::StateChanged(SenderState::Idle));
-                    Err(e)
+                    let _ = event_tx.send(SenderEvent::Finished { sent: 0, skipped: 0 });
+                    return Ok(None);
                 }
             }
-        }
-        res = connect_client_stream(profile) => {
-            match res {
-                Ok(s) => Ok(Some(s)),
-                Err(e) => {
-                    let _ = event_tx.send(SenderEvent::StatusMessage(MSG_UNABLE_TO_CONNECT.to_string()));
-                    let _ = event_tx.send(SenderEvent::StateChanged(SenderState::Idle));
-                    Err(e)
-                }
+            res = &mut connect_fut => {
+                return match res {
+                    Ok(s) => Ok(Some(s)),
+                    Err(e) => {
+                        let _ = event_tx.send(SenderEvent::StatusMessage(e.to_string()));
+                        let _ = event_tx.send(SenderEvent::StateChanged(SenderState::Idle));
+                        Err(e)
+                    }
+                };
             }
         }
     }
@@ -951,13 +958,12 @@ async fn wait_delay_or_cmd(
             () = &mut sleep_fut => return false,
             cmd = cmd_rx.recv() => {
                 match cmd {
-                    Some(SenderCommand::Stop) => return true,
+                    Some(SenderCommand::Stop) | None => return true,
                     Some(SenderCommand::Pause) => {
                         *paused = true;
                         return wait_while_paused(paused, cmd_rx, event_tx).await;
                     }
                     Some(SenderCommand::Resume) => *paused = false,
-                    None => {}
                 }
             }
         }
@@ -997,28 +1003,4 @@ fn payload_starts_with_hl7_header(payload: &[u8]) -> bool {
     trimmed.len() >= 4
         && (&trimmed[0..3] == b"MSH" || &trimmed[0..3] == b"FHS" || &trimmed[0..3] == b"BHS")
         && trimmed[3].is_ascii_punctuation()
-}
-
-/// Generic helper to run an MLLP client round-trip on any `AsyncRead + AsyncWrite + Unpin + Send` stream.
-pub async fn send_single_frame_over_stream<S>(
-    stream: S,
-    profile: &SenderProfile,
-    payload: &[u8],
-) -> Result<Option<InboundFrame>, NetError>
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
-    let codec = MllpCodec::new(profile.envelope, DEFAULT_MAX_FRAME_BYTES);
-    let mut framed = Framed::new(stream, codec);
-    framed.send(payload).await?;
-    if !profile.wait_for_ack {
-        return Ok(None);
-    }
-    let wait_dur = Duration::from_secs_f64(profile.ack_wait_seconds.max(0.05));
-    match timeout(wait_dur, framed.next()).await {
-        Ok(Some(Ok(frame))) => Ok(Some(frame)),
-        Ok(Some(Err(e))) => Err(e),
-        Ok(None) => Err(NetError::Io(MSG_SERVER_ABRUPTLY_STOPPED.to_string())),
-        Err(_) => Err(NetError::Io("ACK Timeout".to_string())),
-    }
 }

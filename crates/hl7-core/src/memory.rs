@@ -162,7 +162,29 @@ pub fn estimate_file_set_metrics(paths: &[PathBuf], config: ScannerConfig) -> (u
     let mut total_bytes = 0u64;
     for path in paths {
         if let Ok(meta) = std::fs::metadata(path) {
-            total_bytes = total_bytes.saturating_add(meta.len());
+            let ext = path.extension().and_then(|e| e.to_str());
+            let est_bytes = if ext.is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+                std::fs::File::open(path)
+                    .ok()
+                    .and_then(|f| zip::ZipArchive::new(f).ok())
+                    .map(|mut archive| {
+                        let mut sum = 0u64;
+                        for i in 0..archive.len() {
+                            if let Ok(entry) = archive.by_index_raw(i) {
+                                if !entry.is_dir() {
+                                    sum = sum.saturating_add(entry.size());
+                                }
+                            }
+                        }
+                        sum.max(meta.len())
+                    })
+                    .unwrap_or_else(|| meta.len().saturating_mul(10))
+            } else if ext.is_some_and(|e| e.eq_ignore_ascii_case("gz")) {
+                meta.len().saturating_mul(10)
+            } else {
+                meta.len()
+            };
+            total_bytes = total_bytes.saturating_add(est_bytes);
         }
     }
     if total_bytes == 0 || paths.is_empty() {
