@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build (${{ matrix.platform }})
@@ -81,7 +85,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git fetch origin main
-            git checkout -B main origin/main
+            git checkout --force -B main origin/main
             cp "${TMP_SHOT}" docs/screenshots/dark-mode.png
             if ! git diff --quiet docs/screenshots/dark-mode.png; then
               git add docs/screenshots/dark-mode.png
