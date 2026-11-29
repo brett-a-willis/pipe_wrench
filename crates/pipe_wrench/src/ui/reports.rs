@@ -691,13 +691,16 @@ fn show_report_table_grid(
             });
             for (col_idx, h_text) in headers.iter().enumerate() {
                 header.col(|ui| {
-                    let sort_icon = active_sort
-                        .iter()
-                        .find(|k| k.column_index == col_idx)
-                        .map(|k| match k.direction {
-                            SortDirection::Ascending => crate::ui::icons::IconKind::ChevronUp,
-                            SortDirection::Descending => crate::ui::icons::IconKind::ChevronDown,
-                        });
+                    let sort_icon =
+                        active_sort
+                            .iter()
+                            .find(|k| k.column_index == col_idx)
+                            .map(|k| match k.direction {
+                                SortDirection::Ascending => crate::ui::icons::IconKind::ChevronUp,
+                                SortDirection::Descending => {
+                                    crate::ui::icons::IconKind::ChevronDown
+                                }
+                            });
                     let clicked = if let Some(icon) = sort_icon {
                         crate::ui::icons::icon_labeled_button(ui, icon, h_text, true, None)
                             .clicked()

@@ -247,7 +247,10 @@ fn show_edit_segment_window(ctx: &Context, state: &mut SessionState, settings: &
         }
         if let Some(ref err) = dlg.error {
             ui.add_space(4.0);
-            ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
+            ui.colored_label(
+                crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red,
+                err,
+            );
         }
         ui.separator();
         ui.horizontal(|ui| {
@@ -323,7 +326,10 @@ fn show_insert_segment_window(ctx: &Context, state: &mut SessionState, settings:
             }
             if let Some(ref err) = dlg.error {
                 ui.add_space(4.0);
-                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
+                ui.colored_label(
+                    crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red,
+                    err,
+                );
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -397,7 +403,10 @@ fn show_edit_record_window(ctx: &Context, state: &mut SessionState, settings: &A
             }
 
             if let Some(ref err) = dlg.error {
-                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
+                ui.colored_label(
+                    crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red,
+                    err,
+                );
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -451,7 +460,10 @@ fn show_edit_field_window(ctx: &Context, state: &mut SessionState, settings: &Ap
 
             if let Some(ref err) = dlg.error {
                 ui.add_space(4.0);
-                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
+                ui.colored_label(
+                    crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red,
+                    err,
+                );
             }
 
             ui.add_space(8.0);
@@ -523,7 +535,10 @@ fn show_assign_field_window(ctx: &Context, state: &mut SessionState, settings: &
             );
 
             if let Some(ref err) = dlg.error {
-                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
+                ui.colored_label(
+                    crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red,
+                    err,
+                );
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -711,7 +726,10 @@ fn show_change_delimiters_window(ctx: &Context, state: &mut SessionState, settin
                 );
             });
             if let Some(ref err) = dlg.error {
-                ui.colored_label(crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red, err);
+                ui.colored_label(
+                    crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red,
+                    err,
+                );
             }
             ui.separator();
             ui.horizontal(|ui| {

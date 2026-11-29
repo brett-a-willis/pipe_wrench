@@ -418,10 +418,7 @@ pub fn show_record_list(
                             clear_filter_requested = true;
                         }
                     } else {
-                        ui.label(
-                            RichText::new("No messages loaded.")
-                                .color(palette.muted_text),
-                        );
+                        ui.label(RichText::new("No messages loaded.").color(palette.muted_text));
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
@@ -499,20 +496,23 @@ pub fn show_record_list(
                             if is_primary {
                                 paint_left_accent_bar(ui, ui.max_rect(), palette.accent);
                             }
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(format!("{}", doc_idx + 1)).monospace().color(
-                                            if is_primary {
-                                                palette.primary_text
-                                            } else {
-                                                palette.muted_text
-                                            },
-                                        ),
-                                    )
-                                    .selectable(false),
-                                );
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(format!("{}", doc_idx + 1))
+                                                .monospace()
+                                                .color(if is_primary {
+                                                    palette.primary_text
+                                                } else {
+                                                    palette.muted_text
+                                                }),
+                                        )
+                                        .selectable(false),
+                                    );
+                                },
+                            );
                         });
 
                         // Column 2: Message Type Pill Badge

@@ -373,10 +373,7 @@ pub fn show_directory_scan_window(ctx: &Context, state: &mut SessionState, setti
                 );
                 if !state.scan_window.custom_group_by_address.trim().is_empty() {
                     let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
-                    ui.colored_label(
-                        palette.warning,
-                        "(Cost warning: scans beyond MSH)",
-                    );
+                    ui.colored_label(palette.warning, "(Cost warning: scans beyond MSH)");
                 }
             });
 
@@ -565,7 +562,7 @@ fn show_scan_files_table(
                 ("Status", ScanSortColumn::Status),
             ] {
                 h.col(|ui| {
-                    let sort_icon = (sw.sort_column == col).then(|| match sw.sort_direction {
+                    let sort_icon = (sw.sort_column == col).then_some(match sw.sort_direction {
                         SortDirection::Ascending => crate::ui::icons::IconKind::ChevronUp,
                         SortDirection::Descending => crate::ui::icons::IconKind::ChevronDown,
                     });
