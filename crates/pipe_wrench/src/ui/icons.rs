@@ -107,6 +107,12 @@ pub enum IconKind {
     Log,
     /// Padlock (`TLS 1.2 / 1.3 & mTLS`).
     Lock,
+    /// Outward vertical chevrons (`Expand All`).
+    ExpandAll,
+    /// Inward vertical chevrons (`Collapse All`).
+    CollapseAll,
+    /// Visibility eye (`Show Empty`).
+    ShowEmpty,
 }
 
 /// Standardized inline icon canvas size (`14.0 px`).
@@ -256,6 +262,48 @@ pub fn paint_icon(
             painter.line_segment([p(ax, ay - 3.4), p(ax, ay + 3.4)], thin);
             painter.line_segment([p(ax - 2.9, ay - 1.7), p(ax + 2.9, ay + 1.7)], thin);
             painter.line_segment([p(ax + 2.9, ay - 1.7), p(ax - 2.9, ay + 1.7)], thin);
+        }
+        IconKind::ExpandAll => {
+            // Outward vertical chevrons (up above, down below)
+            painter.add(egui::Shape::line(
+                vec![p(-3.8, -1.8), p(0.0, -5.0), p(3.8, -1.8)],
+                stroke,
+            ));
+            painter.add(egui::Shape::line(
+                vec![p(-3.8, 1.8), p(0.0, 5.0), p(3.8, 1.8)],
+                stroke,
+            ));
+        }
+        IconKind::CollapseAll => {
+            // Inward vertical chevrons (down above, up below)
+            painter.add(egui::Shape::line(
+                vec![p(-3.8, -4.8), p(0.0, -1.6), p(3.8, -4.8)],
+                stroke,
+            ));
+            painter.add(egui::Shape::line(
+                vec![p(-3.8, 4.8), p(0.0, 1.6), p(3.8, 4.8)],
+                stroke,
+            ));
+        }
+        IconKind::ShowEmpty => {
+            // Crisp eye outline + centered pupil
+            let upper = vec![
+                p(-5.6, 0.0),
+                p(-3.2, -3.0),
+                p(0.0, -3.8),
+                p(3.2, -3.0),
+                p(5.6, 0.0),
+            ];
+            let lower = vec![
+                p(-5.6, 0.0),
+                p(-3.2, 3.0),
+                p(0.0, 3.8),
+                p(3.2, 3.0),
+                p(5.6, 0.0),
+            ];
+            painter.add(egui::Shape::line(upper, thin));
+            painter.add(egui::Shape::line(lower, thin));
+            painter.circle_filled(p(0.0, 0.0), 1.8 * s, fg);
         }
         IconKind::InsertLineBreak => {
             // Clean `↵` return arrow

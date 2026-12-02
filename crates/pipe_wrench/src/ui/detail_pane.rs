@@ -25,8 +25,8 @@ use crate::config::AppSettings;
 use crate::state::{DetailViewMode, SessionState};
 use crate::strings;
 use crate::ui::icons::{
-    icon_labeled_button, icon_menu_button, icon_menu_button_tinted, icon_toggle_button, paint_icon,
-    IconKind, ICON_SIZE_INLINE,
+    icon_button, icon_labeled_button, icon_menu_button, icon_menu_button_tinted,
+    icon_toggle_button, icon_toggle_labeled_button, paint_icon, IconKind, ICON_SIZE_INLINE,
 };
 use crate::ui::theme::{
     apply_unified_control_metrics, paint_left_accent_bar, render_pill_badge,
@@ -652,56 +652,85 @@ pub fn show_record_detail_area(
 ) -> DetailPaneAction {
     let theme_palette = ThemePalette::for_visuals(ui.visuals());
 
-    // Top bar inside Detail Area: segmented view mode control + active message metadata + badges
-    ui.horizontal(|ui| {
-        ui.heading("Message Detail");
-        ui.separator();
-
-        // Segmented mode switch control
-        Frame::NONE
-            .fill(theme_palette.elevated_bg)
-            .stroke(Stroke::new(1.0_f32, theme_palette.divider))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(4, 2))
-            .show(ui, |ui| {
-                ui.selectable_value(
-                    &mut state.detail_view_mode,
-                    DetailViewMode::Split,
-                    "Split View",
-                );
-                ui.selectable_value(
-                    &mut state.detail_view_mode,
-                    DetailViewMode::RawOnly,
-                    "Raw Editor",
-                );
-                ui.selectable_value(
-                    &mut state.detail_view_mode,
-                    DetailViewMode::AccordionOnly,
-                    "Segment Accordion",
-                );
-            });
-
-        if let Some(ref cache) = state.record_cache {
+    // Top bar inside Detail Area: segmented view mode control on left + right-docked encoding/status metadata
+    let detail_header_w = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(detail_header_w, CONTROL_HEIGHT),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            apply_unified_control_metrics(ui);
+            ui.heading("Message Detail");
             ui.separator();
-            ui.weak(format!("Encoding: {}", cache.charset.encoding.name()));
-            if cache.charset.is_unknown_fallback {
-                let declared = cache.charset.declared.as_deref().unwrap_or("?");
-                ui.colored_label(
-                    theme_palette.warning,
-                    format!("{}{declared}", strings::BANNER_UNKNOWN_CHARSET_PREFIX),
-                );
-            }
-            if cache.missing_start_block {
-                ui.colored_label(
-                    theme_palette.accent_orange,
-                    strings::BADGE_MISSING_START_BLOCK,
-                );
-            }
-        }
-        if settings.decode_escape_sequences {
-            ui.colored_label(theme_palette.accent, "[Escapes Decoded — Read-Only]");
-        }
-    });
+
+            // Segmented mode switch control
+            Frame::NONE
+                .fill(theme_palette.elevated_bg)
+                .stroke(Stroke::new(1.0_f32, theme_palette.divider))
+                .corner_radius(CornerRadius::same(CONTROL_CORNER_RADIUS))
+                .inner_margin(Margin::symmetric(4, 2))
+                .show(ui, |ui| {
+                    ui.selectable_value(
+                        &mut state.detail_view_mode,
+                        DetailViewMode::Split,
+                        "Split View",
+                    );
+                    ui.selectable_value(
+                        &mut state.detail_view_mode,
+                        DetailViewMode::RawOnly,
+                        "Raw Editor",
+                    );
+                    ui.selectable_value(
+                        &mut state.detail_view_mode,
+                        DetailViewMode::AccordionOnly,
+                        "Segment Accordion",
+                    );
+                });
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some(ref cache) = state.record_cache {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("Encoding: {}", cache.charset.encoding.name()))
+                                .color(theme_palette.muted_text),
+                        )
+                        .wrap_mode(egui::TextWrapMode::Truncate),
+                    );
+                    if cache.missing_start_block {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(strings::BADGE_MISSING_START_BLOCK)
+                                    .color(theme_palette.accent_orange),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Truncate),
+                        );
+                    }
+                    if cache.charset.is_unknown_fallback {
+                        let declared = cache.charset.declared.as_deref().unwrap_or("?");
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{}{declared}",
+                                    strings::BANNER_UNKNOWN_CHARSET_PREFIX
+                                ))
+                                .color(theme_palette.warning),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Truncate),
+                        );
+                    }
+                }
+                if settings.decode_escape_sequences {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("[Escapes Decoded — Read-Only]")
+                                .color(theme_palette.accent),
+                        )
+                        .wrap_mode(egui::TextWrapMode::Truncate),
+                    );
+                }
+            });
+        },
+    );
     ui.separator();
 
     if state.record_cache.is_none() {
@@ -842,9 +871,10 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
     };
 
     let theme_palette = ThemePalette::for_visuals(ui.visuals());
-    let delim_font = FontId::monospace(egui::TextStyle::Small.resolve(ui.style()).size);
+    let delim_font = egui::TextStyle::Monospace.resolve(ui.style());
     let delim_job = build_delimiters_pill_job(delims, delim_font, &editor_palette);
-    let narrow_header = ui.available_width() < 350.0;
+    let raw_header_w = ui.available_width();
+    let narrow_header = raw_header_w < 380.0;
 
     let mut do_insert_line_break = false;
     let mut do_revert = false;
@@ -856,17 +886,13 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
         Frame::NONE
             .fill(theme_palette.elevated_bg)
             .stroke(Stroke::new(1.0_f32, theme_palette.divider))
-            .corner_radius(CornerRadius::same(4))
+            .corner_radius(CornerRadius::same(CONTROL_CORNER_RADIUS))
             .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
-                ui.set_min_height(SUBHEADER_CONTROL_HEIGHT - 8.0);
+                ui.set_min_height(CONTROL_HEIGHT - 8.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(
-                        RichText::new("Delimiters:")
-                            .small()
-                            .color(theme_palette.muted_text),
-                    );
+                    ui.label(RichText::new("Delimiters:").color(theme_palette.muted_text));
                     ui.label(delim_job);
                 });
             });
@@ -874,100 +900,101 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
 
     if narrow_header {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            apply_unified_control_metrics(ui);
             render_context(ui, delim_job);
             ui.separator();
-            if subheader_icon_button(
+            if icon_button(
                 ui,
                 IconKind::InsertLineBreak,
                 true,
                 Some(theme_palette.accent_green),
+                egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
                 line_break_tooltip,
-                &theme_palette,
             )
             .clicked()
             {
                 do_insert_line_break = true;
             }
-            if subheader_icon_button(
+            if icon_button(
                 ui,
                 IconKind::Revert,
                 can_revert,
                 None,
+                egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
                 "Revert uncommitted raw editor changes",
-                &theme_palette,
             )
             .clicked()
             {
                 do_revert = true;
             }
             ui.separator();
-            if subheader_square_toggle_button(
-                ui,
-                settings.show_control_chars,
-                true,
-                RichText::new("¶").strong(),
-                &theme_palette,
-            )
-            .on_hover_text("Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, →)")
-            .clicked()
+            if toggle_pill_button(ui, "¶", settings.show_control_chars, theme_palette.accent)
+                .on_hover_text(
+                    "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, →)",
+                )
+                .clicked()
             {
                 do_toggle_controls = true;
             }
         });
     } else {
-        ui.horizontal(|ui| {
-            render_context(ui, delim_job);
+        ui.allocate_ui_with_layout(
+            egui::vec2(raw_header_w, CONTROL_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                apply_unified_control_metrics(ui);
+                render_context(ui, delim_job);
 
-            // Right Group (Editing Actions | Display Toggle), laid out right-to-left so
-            // visually left-to-right they read: [↵] [↺] | [¶]
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                // Right Group (Editing Actions | Display Toggle), laid out right-to-left inside
+                // the bounded header rect so it always stays docked to the visible right edge:
+                // visually left-to-right they read: [↵] [↺] | [¶]
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
 
-                if subheader_square_toggle_button(
-                    ui,
-                    settings.show_control_chars,
-                    true,
-                    RichText::new("¶").strong(),
-                    &theme_palette,
-                )
-                .on_hover_text(
-                    "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, →)",
-                )
-                .clicked()
-                {
-                    do_toggle_controls = true;
-                }
+                    if toggle_pill_button(
+                        ui,
+                        "¶",
+                        settings.show_control_chars,
+                        theme_palette.accent,
+                    )
+                    .on_hover_text(
+                        "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, →)",
+                    )
+                    .clicked()
+                    {
+                        do_toggle_controls = true;
+                    }
 
-                ui.separator();
+                    ui.separator();
 
-                if subheader_icon_button(
-                    ui,
-                    IconKind::Revert,
-                    can_revert,
-                    None,
-                    "Revert uncommitted raw editor changes",
-                    &theme_palette,
-                )
-                .clicked()
-                {
-                    do_revert = true;
-                }
+                    if icon_button(
+                        ui,
+                        IconKind::Revert,
+                        can_revert,
+                        None,
+                        egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
+                        "Revert uncommitted raw editor changes",
+                    )
+                    .clicked()
+                    {
+                        do_revert = true;
+                    }
 
-                if subheader_icon_button(
-                    ui,
-                    IconKind::InsertLineBreak,
-                    true,
-                    Some(theme_palette.accent_green),
-                    line_break_tooltip,
-                    &theme_palette,
-                )
-                .clicked()
-                {
-                    do_insert_line_break = true;
-                }
-            });
-        });
+                    if icon_button(
+                        ui,
+                        IconKind::InsertLineBreak,
+                        true,
+                        Some(theme_palette.accent_green),
+                        egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
+                        line_break_tooltip,
+                    )
+                    .clicked()
+                    {
+                        do_insert_line_break = true;
+                    }
+                });
+            },
+        );
     }
 
     if do_insert_line_break {
@@ -1250,42 +1277,36 @@ fn show_segment_accordion(
         let header_palette = ThemePalette::for_visuals(ui.visuals());
         apply_unified_control_metrics(ui);
         ui.strong(format!("Segments & Fields ({seg_count})"));
-        if ui
-            .add_enabled(
-                has_messages,
-                egui::Button::new("Expand All")
-                    .min_size(egui::vec2(0.0, CONTROL_HEIGHT))
-                    .corner_radius(CornerRadius::same(CONTROL_CORNER_RADIUS)),
-            )
+        if icon_labeled_button(ui, IconKind::ExpandAll, "Expand All", has_messages, None)
+            .on_hover_text("Expand all segments in the active message")
             .clicked()
         {
             state.expand_all_segments();
         }
-        if ui
-            .add_enabled(
-                has_messages,
-                egui::Button::new("Collapse All")
-                    .min_size(egui::vec2(0.0, CONTROL_HEIGHT))
-                    .corner_radius(CornerRadius::same(CONTROL_CORNER_RADIUS)),
-            )
-            .clicked()
+        if icon_labeled_button(
+            ui,
+            IconKind::CollapseAll,
+            "Collapse All",
+            has_messages,
+            None,
+        )
+        .on_hover_text("Collapse all segments in the active message")
+        .clicked()
         {
             state.collapse_all_segments();
         }
-        if ui
-            .add_enabled_ui(has_messages, |ui| {
-                toggle_pill_button(
-                    ui,
-                    "Show Empty",
-                    state.show_empty_fields,
-                    header_palette.accent,
-                )
-            })
-            .inner
-            .on_hover_text(
-                "Reveal empty HL7 fields (including standard dictionary slots) so they can be inspected or populated inline",
-            )
-            .clicked()
+        if icon_toggle_labeled_button(
+            ui,
+            IconKind::ShowEmpty,
+            "Show Empty",
+            state.show_empty_fields,
+            has_messages,
+            header_palette.accent,
+        )
+        .on_hover_text(
+            "Reveal empty HL7 fields (including standard dictionary slots) so they can be inspected or populated inline",
+        )
+        .clicked()
         {
             toggle_show_empty = true;
         }
@@ -2281,81 +2302,6 @@ fn show_segment_accordion(
             }
         }
     }
-}
-
-/// Uniform compact height for buttons, toggle buttons, and metadata pills in the
-/// Raw Message Editor subheader.
-const SUBHEADER_CONTROL_HEIGHT: f32 = 22.0;
-
-/// Render a unified compact square subheader toggle button matching `subheader_icon_button`
-/// dimensions (26×22) for single-glyph toggles such as `¶`.
-fn subheader_square_toggle_button(
-    ui: &mut Ui,
-    active: bool,
-    enabled: bool,
-    label: impl Into<egui::WidgetText>,
-    palette: &ThemePalette,
-) -> egui::Response {
-    let mut btn = egui::Button::new(label)
-        .small()
-        .corner_radius(CornerRadius::same(6))
-        .min_size(egui::vec2(26.0, SUBHEADER_CONTROL_HEIGHT));
-    if !enabled {
-        btn = btn
-            .fill(palette.side_panel_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    } else if active {
-        btn = btn
-            .fill(palette.hover_selection_tint)
-            .stroke(Stroke::new(1.0_f32, palette.accent));
-    } else {
-        btn = btn
-            .fill(palette.elevated_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    }
-    ui.add_enabled(enabled, btn)
-}
-
-/// Render a unified compact subheader icon-only action button (26×22) with a centered
-/// pixel-snapped vector icon and optional accent tint when enabled.
-fn subheader_icon_button(
-    ui: &mut Ui,
-    icon: IconKind,
-    enabled: bool,
-    accent: Option<Color32>,
-    tooltip: &str,
-    palette: &ThemePalette,
-) -> egui::Response {
-    let mut btn = egui::Button::new("")
-        .small()
-        .corner_radius(CornerRadius::same(6))
-        .min_size(egui::vec2(26.0, SUBHEADER_CONTROL_HEIGHT));
-    if !enabled {
-        btn = btn
-            .fill(palette.side_panel_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    } else {
-        btn = btn
-            .fill(palette.elevated_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    }
-    let resp = ui.add_enabled(enabled, btn).on_hover_text(tooltip);
-    if ui.is_rect_visible(resp.rect) {
-        let fg = if !enabled {
-            ui.visuals().weak_text_color()
-        } else {
-            accent.unwrap_or(palette.primary_text)
-        };
-        let fill_bg = if resp.hovered() && enabled {
-            palette.hover_selection_tint
-        } else if enabled {
-            palette.elevated_bg
-        } else {
-            palette.side_panel_bg
-        };
-        paint_icon(ui.painter(), icon, resp.rect.center(), fg, fill_bg, 13.0);
-    }
-    resp
 }
 
 fn build_delimiters_pill_job(

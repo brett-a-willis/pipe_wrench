@@ -3356,81 +3356,129 @@ impl PipeWrenchApp {
         });
 
         // Bottom status bar with clickable zoom percentage badge (D-28) and live RAM readout (Phase 1).
-        egui::TopBottomPanel::bottom("bottom_status_bar").show(ctx, |ui| {
-            let status_palette = ThemePalette::for_visuals(ui.visuals());
-            ui.horizontal(|ui| {
-                ui.label(&self.state.status_message);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let zoom_pct = format!("{}%", self.settings.zoom_percent());
-                    if ui
-                        .small_button(egui::RichText::new(zoom_pct).monospace())
-                        .on_hover_text("Click to reset UI zoom to 100% (Ctrl+0)")
-                        .clicked()
-                    {
-                        self.settings.reset_zoom();
-                        self.settings.save_default();
-                    }
-                    ui.separator();
-                    let mem = self.cached_memory_budget;
-                    let mem_label = format!(
-                        "RAM: {} / {} budget",
-                        format_memory_bytes(mem.process_rss_bytes),
-                        format_memory_bytes(mem.safe_load_budget_bytes),
-                    );
-                    let mem_color = if mem.is_rss_high() {
-                        status_palette.warning
-                    } else {
-                        status_palette.muted_text
-                    };
-                    ui.label(
-                        egui::RichText::new(mem_label)
-                            .monospace()
-                            .small()
-                            .color(mem_color),
-                    )
-                    .on_hover_text(format!(
-                        "Process RSS: {}\nSafe Load Budget (30% of available RAM): {}\nAvailable System RAM: {}",
-                        format_memory_bytes(mem.process_rss_bytes),
-                        format_memory_bytes(mem.safe_load_budget_bytes),
-                        format_memory_bytes(mem.available_ram_bytes),
-                    ));
-                    ui.separator();
-                    let total_msgs = self.state.doc.len();
-                    let record_count_label =
-                        if let Some(ref visible) = self.state.filtered_record_indices {
-                            format!("{}/{total_msgs} msgs", visible.len())
-                        } else {
-                            format!("{total_msgs} msgs")
-                        };
-                    ui.label(
-                        egui::RichText::new(record_count_label)
-                            .monospace()
-                            .small()
-                            .color(status_palette.muted_text),
-                    );
-                    ui.separator();
-                    let (undo_text, undo_color) = if self.state.has_unsaved_changes() {
-                        let desc = self
-                            .state
-                            .undo_stack
-                            .undo_description()
-                            .unwrap_or_else(|| "Modified".to_string());
-                        (format!("Modified ({desc})"), status_palette.warning)
-                    } else if self.state.undo_stack.can_undo() {
-                        ("Saved (Undo ready)".to_string(), status_palette.muted_text)
-                    } else {
-                        ("Clean".to_string(), status_palette.muted_text)
-                    };
-                    ui.label(
-                        egui::RichText::new(undo_text)
-                            .small()
-                            .color(undo_color),
-                    );
-                    ui.separator();
-                    ui.weak(self.state.source.display_label());
-                });
+        egui::TopBottomPanel::bottom("bottom_status_bar")
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style())
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
+            )
+            .show(ctx, |ui| {
+                let status_palette = ThemePalette::for_visuals(ui.visuals());
+                let status_bar_w = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(status_bar_w, 20.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+                        ui.spacing_mut().interact_size.y = 20.0;
+                        ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
+
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&self.state.status_message)
+                                    .small()
+                                    .color(status_palette.primary_text),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Truncate),
+                        );
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+
+                            let zoom_pct = format!("{}%", self.settings.zoom_percent());
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new(zoom_pct)
+                                            .monospace()
+                                            .small()
+                                            .color(status_palette.primary_text),
+                                    )
+                                    .min_size(egui::vec2(0.0, 20.0))
+                                    .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS)),
+                                )
+                                .on_hover_text("Click to reset UI zoom to 100% (Ctrl+0)")
+                                .clicked()
+                            {
+                                self.settings.reset_zoom();
+                                self.settings.save_default();
+                            }
+
+                            ui.separator();
+
+                            let mem = self.cached_memory_budget;
+                            let mem_label = format!(
+                                "RAM: {} / {} budget",
+                                format_memory_bytes(mem.process_rss_bytes),
+                                format_memory_bytes(mem.safe_load_budget_bytes),
+                            );
+                            let mem_color = if mem.is_rss_high() {
+                                status_palette.warning
+                            } else {
+                                status_palette.muted_text
+                            };
+                            ui.label(
+                                egui::RichText::new(mem_label)
+                                    .monospace()
+                                    .small()
+                                    .color(mem_color),
+                            )
+                            .on_hover_text(format!(
+                                "Process RSS: {}\nSafe Load Budget (30% of available RAM): {}\nAvailable System RAM: {}",
+                                format_memory_bytes(mem.process_rss_bytes),
+                                format_memory_bytes(mem.safe_load_budget_bytes),
+                                format_memory_bytes(mem.available_ram_bytes),
+                            ));
+
+                            ui.separator();
+
+                            let total_msgs = self.state.doc.len();
+                            let record_count_label =
+                                if let Some(ref visible) = self.state.filtered_record_indices {
+                                    format!("{}/{total_msgs} msgs", visible.len())
+                                } else {
+                                    format!("{total_msgs} msgs")
+                                };
+                            ui.label(
+                                egui::RichText::new(record_count_label)
+                                    .monospace()
+                                    .small()
+                                    .color(status_palette.muted_text),
+                            );
+
+                            ui.separator();
+
+                            let (undo_text, undo_color) = if self.state.has_unsaved_changes() {
+                                let desc = self
+                                    .state
+                                    .undo_stack
+                                    .undo_description()
+                                    .unwrap_or_else(|| "Modified".to_string());
+                                (format!("Modified ({desc})"), status_palette.warning)
+                            } else if self.state.undo_stack.can_undo() {
+                                ("Saved (Undo ready)".to_string(), status_palette.muted_text)
+                            } else {
+                                ("Clean".to_string(), status_palette.muted_text)
+                            };
+                            ui.label(
+                                egui::RichText::new(undo_text)
+                                    .small()
+                                    .color(undo_color),
+                            );
+
+                            ui.separator();
+
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(self.state.source.display_label())
+                                        .small()
+                                        .color(status_palette.muted_text),
+                                )
+                                .wrap_mode(egui::TextWrapMode::Truncate),
+                            );
+                        });
+                    },
+                );
             });
-        });
 
         // Integrated Docked TCP/IP Section with draggable splitter (replacing floating windows, D-26).
         if self.state.network.docked_open {
