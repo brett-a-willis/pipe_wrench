@@ -447,16 +447,20 @@ pub fn show_record_list(
             }
 
             let table_max_height = ui.available_height().max(40.0);
+            ui.spacing_mut().item_spacing.x = 4.0;
+
+            let (idx_col_w, type_col_w, ctrl_col_w) =
+                compute_record_table_column_widths(ui, state, &page_indices);
 
             let mut table = TableBuilder::new(ui)
                 .striped(true)
                 .resizable(true)
                 .sense(Sense::click_and_drag())
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .column(Column::initial(52.0).at_least(40.0)) // #
-                .column(Column::initial(94.0).at_least(68.0)) // Type (MSH-9 pill badge)
-                .column(Column::initial(120.0).at_least(70.0)) // Control ID (MSH-10)
-                .column(Column::remainder().at_least(100.0)) // Timestamp (MSH-7)
+                .column(Column::initial(idx_col_w).at_least(24.0).clip(true)) // #
+                .column(Column::initial(type_col_w).at_least(56.0).clip(true)) // Type (MSH-9 pill badge)
+                .column(Column::initial(ctrl_col_w).at_least(64.0).clip(true)) // Control ID (MSH-10)
+                .column(Column::remainder().at_least(48.0).clip(true)) // Timestamp (MSH-7)
                 .min_scrolled_height(0.0)
                 .max_scroll_height(table_max_height);
 
@@ -468,17 +472,33 @@ pub fn show_record_list(
                 .header(24.0, |mut header| {
                     header.col(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.strong("#");
+                            ui.add(
+                                egui::Label::new(RichText::new("#").strong())
+                                    .wrap_mode(egui::TextWrapMode::Truncate)
+                                    .selectable(false),
+                            );
                         });
                     });
                     header.col(|ui| {
-                        ui.strong("Type");
+                        ui.add(
+                            egui::Label::new(RichText::new("Type").strong())
+                                .wrap_mode(egui::TextWrapMode::Truncate)
+                                .selectable(false),
+                        );
                     });
                     header.col(|ui| {
-                        ui.strong("Control ID");
+                        ui.add(
+                            egui::Label::new(RichText::new("Control ID").strong())
+                                .wrap_mode(egui::TextWrapMode::Truncate)
+                                .selectable(false),
+                        );
                     });
                     header.col(|ui| {
-                        ui.strong("Timestamp");
+                        ui.add(
+                            egui::Label::new(RichText::new("Timestamp").strong())
+                                .wrap_mode(egui::TextWrapMode::Truncate)
+                                .selectable(false),
+                        );
                     });
                 })
                 .body(|body| {
@@ -543,6 +563,7 @@ pub fn show_record_list(
                                         .monospace()
                                         .color(palette.primary_text),
                                 )
+                                .wrap_mode(egui::TextWrapMode::Truncate)
                                 .selectable(false),
                             );
                         });
@@ -555,6 +576,7 @@ pub fn show_record_list(
                                         .monospace()
                                         .color(palette.muted_text),
                                 )
+                                .wrap_mode(egui::TextWrapMode::Truncate)
                                 .selectable(false),
                             );
                         });
@@ -782,4 +804,112 @@ pub fn show_record_list(
     }
 
     action
+}
+
+/// Horizontal cell padding on the 4px grid (`8.0 px`) added to measured content widths.
+const TABLE_CELL_HORIZONTAL_PADDING: f32 = 8.0;
+/// Pill badge horizontal chrome (`8.0` left + `8.0` right inner margin + `2.0` border stroke).
+const PILL_BADGE_CHROME_WIDTH: f32 = 18.0;
+/// Maximum rows sampled when auto-sizing initial column widths so 250k+ files stay O(1).
+const COLUMN_AUTOSIZE_SAMPLE_LIMIT: usize = 256;
+
+fn snap_up_to_4px(width: f32) -> f32 {
+    (width / 4.0).ceil() * 4.0
+}
+
+/// Compute snug content-fitted initial widths (snapped to the 4px grid with `8.0` horizontal
+/// padding) for the `#`, `Type`, and `Control ID` columns so `Timestamp` receives the remaining
+/// pane width without dead space between columns.
+pub(crate) fn compute_record_table_column_widths(
+    ui: &Ui,
+    state: &SessionState,
+    page_indices: &[usize],
+) -> (f32, f32, f32) {
+    let body_font = egui::TextStyle::Body.resolve(ui.style());
+    let mono_font = egui::TextStyle::Monospace.resolve(ui.style());
+    let small_mono_font = egui::FontId::monospace(egui::TextStyle::Small.resolve(ui.style()).size);
+
+    let max_doc_idx = page_indices.iter().copied().max().unwrap_or(0);
+    let max_idx_str = format!("{}", max_doc_idx + 1);
+
+    let mut max_idx_w = 0.0_f32;
+    let mut max_type_w = 0.0_f32;
+    let mut max_ctrl_w = 0.0_f32;
+
+    ui.fonts(|fonts| {
+        let measure = |text: &str, font: &egui::FontId| -> f32 {
+            fonts
+                .layout_no_wrap(text.to_string(), font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+        };
+
+        max_idx_w = measure("#", &body_font).max(measure(&max_idx_str, &mono_font));
+        max_type_w = measure("Type", &body_font);
+        max_ctrl_w = measure("Control ID", &body_font);
+
+        for &doc_idx in page_indices.iter().take(COLUMN_AUTOSIZE_SAMPLE_LIMIT) {
+            if let Some(summary) = state.summaries.get(doc_idx) {
+                let badge_label = if summary.message_type.is_empty() {
+                    "MSH"
+                } else {
+                    summary.message_type.as_str()
+                };
+                let pill_w = measure(badge_label, &small_mono_font) + PILL_BADGE_CHROME_WIDTH;
+                max_type_w = max_type_w.max(pill_w);
+
+                if !summary.control_id.is_empty() {
+                    max_ctrl_w = max_ctrl_w.max(measure(&summary.control_id, &mono_font));
+                }
+            }
+        }
+    });
+
+    let idx_w = snap_up_to_4px(max_idx_w + TABLE_CELL_HORIZONTAL_PADDING).clamp(24.0, 72.0);
+    let type_w = snap_up_to_4px(max_type_w + TABLE_CELL_HORIZONTAL_PADDING).clamp(56.0, 140.0);
+    let ctrl_w = snap_up_to_4px(max_ctrl_w + TABLE_CELL_HORIZONTAL_PADDING).clamp(64.0, 160.0);
+    (idx_w, type_w, ctrl_w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AppSettings;
+    use crate::ui::theme::apply_design_system;
+
+    #[test]
+    fn record_table_column_widths_are_snug_4px_aligned_and_leave_room_for_timestamp() {
+        let mut state = SessionState::new();
+        let settings = AppSettings::default();
+        let raw = concat!(
+            "MSH|^~\\&|EHR|HOSP|LAB|LAB|20261123101500||ADT^A01|SYNTH0001|P|2.5.1\r",
+            "MSH|^~\\&|LAB|LAB|EHR|HOSP|20261123101842||ORU^R01|SYNTH0002|P|2.5.1\r",
+        );
+        state.paste_from_text(raw, false, &settings);
+
+        let ctx = egui::Context::default();
+        let mut widths = (0.0_f32, 0.0_f32, 0.0_f32);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            apply_design_system(ctx, Some(true));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                widths = compute_record_table_column_widths(ui, &state, &[0, 1]);
+            });
+        });
+
+        let (idx_w, type_w, ctrl_w) = widths;
+        assert_eq!(idx_w % 4.0, 0.0);
+        assert_eq!(type_w % 4.0, 0.0);
+        assert_eq!(ctrl_w % 4.0, 0.0);
+        assert!(idx_w <= 32.0, "expected snug # column, got {idx_w}");
+        assert!(type_w <= 88.0, "expected snug Type column, got {type_w}");
+        assert!(
+            ctrl_w <= 96.0,
+            "expected snug Control ID column, got {ctrl_w}"
+        );
+        // Combined width of first 3 columns + inter-column spacing leaves ample space for Timestamp in 350px pane
+        assert!(
+            idx_w + type_w + ctrl_w + 12.0 < 230.0,
+            "expected remaining width for Timestamp in 350px pane, first 3 cols = {widths:?}"
+        );
+    }
 }

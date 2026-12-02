@@ -25,11 +25,13 @@ use crate::config::AppSettings;
 use crate::state::{DetailViewMode, SessionState};
 use crate::strings;
 use crate::ui::icons::{
-    icon_labeled_button, icon_menu_button, icon_menu_button_tinted, paint_icon, IconKind,
-    ICON_SIZE_INLINE,
+    icon_labeled_button, icon_menu_button, icon_menu_button_tinted, icon_toggle_button, paint_icon,
+    IconKind, ICON_SIZE_INLINE,
 };
 use crate::ui::theme::{
-    paint_left_accent_bar, render_pill_badge, segment_tag_pill_colors, EditorPalette, ThemePalette,
+    apply_unified_control_metrics, paint_left_accent_bar, render_pill_badge,
+    segment_tag_pill_colors, toggle_pill_button, EditorPalette, ThemePalette,
+    CONTROL_CORNER_RADIUS, CONTROL_HEIGHT,
 };
 
 /// Resolve the 0-based segment index and optional canonical leaf [`FieldAddress`]
@@ -1246,35 +1248,55 @@ fn show_segment_accordion(
     let mut toggle_decode_escapes = false;
     let header_bar = ui.horizontal_wrapped(|ui| {
         let header_palette = ThemePalette::for_visuals(ui.visuals());
-        ui.spacing_mut().item_spacing.x = 8.0;
+        apply_unified_control_metrics(ui);
         ui.strong(format!("Segments & Fields ({seg_count})"));
-        if subheader_button(ui, "Expand All", has_messages, &header_palette).clicked() {
+        if ui
+            .add_enabled(
+                has_messages,
+                egui::Button::new("Expand All")
+                    .min_size(egui::vec2(0.0, CONTROL_HEIGHT))
+                    .corner_radius(CornerRadius::same(CONTROL_CORNER_RADIUS)),
+            )
+            .clicked()
+        {
             state.expand_all_segments();
         }
-        if subheader_button(ui, "Collapse All", has_messages, &header_palette).clicked() {
+        if ui
+            .add_enabled(
+                has_messages,
+                egui::Button::new("Collapse All")
+                    .min_size(egui::vec2(0.0, CONTROL_HEIGHT))
+                    .corner_radius(CornerRadius::same(CONTROL_CORNER_RADIUS)),
+            )
+            .clicked()
+        {
             state.collapse_all_segments();
         }
-        if subheader_toggle_button(
-            ui,
-            state.show_empty_fields,
-            has_messages,
-            "Show Empty",
-            &header_palette,
-        )
-        .on_hover_text(
-            "Reveal empty HL7 fields (including standard dictionary slots) so they can be inspected or populated inline",
-        )
-        .clicked()
+        if ui
+            .add_enabled_ui(has_messages, |ui| {
+                toggle_pill_button(
+                    ui,
+                    "Show Empty",
+                    state.show_empty_fields,
+                    header_palette.accent,
+                )
+            })
+            .inner
+            .on_hover_text(
+                "Reveal empty HL7 fields (including standard dictionary slots) so they can be inspected or populated inline",
+            )
+            .clicked()
         {
             toggle_show_empty = true;
         }
-        if subheader_icon_toggle_button(
+        if icon_toggle_button(
             ui,
             IconKind::DecodeEscapes,
             settings.decode_escape_sequences,
             has_messages,
+            header_palette.accent,
+            egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
             "Decode HL7 escape sequences (\\F\\, \\S\\, \\T\\, \\R\\, \\E\\, \\.br\\) in preview (read-only)",
-            &header_palette,
         )
         .clicked()
         {
@@ -2261,60 +2283,11 @@ fn show_segment_accordion(
     }
 }
 
-/// Uniform compact height for buttons, toggle buttons, and metadata pills across
-/// both the Raw Message Editor and Segment Accordion subheaders.
+/// Uniform compact height for buttons, toggle buttons, and metadata pills in the
+/// Raw Message Editor subheader.
 const SUBHEADER_CONTROL_HEIGHT: f32 = 22.0;
 
-/// Render a unified compact subheader action button with consistent corner radius,
-/// padding, border stroke, and disabled styling across both detail-pane subheaders.
-fn subheader_button(
-    ui: &mut Ui,
-    label: impl Into<egui::WidgetText>,
-    enabled: bool,
-    palette: &ThemePalette,
-) -> egui::Response {
-    let mut btn = egui::Button::new(label)
-        .small()
-        .corner_radius(CornerRadius::same(6))
-        .min_size(egui::vec2(0.0, SUBHEADER_CONTROL_HEIGHT));
-    if !enabled {
-        btn = btn
-            .fill(palette.side_panel_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    }
-    ui.add_enabled(enabled, btn)
-}
-
-/// Render a unified compact subheader toggle button matching `subheader_button` geometry
-/// and border treatment, with an active accent border/fill when `active == true`.
-fn subheader_toggle_button(
-    ui: &mut Ui,
-    active: bool,
-    enabled: bool,
-    label: impl Into<egui::WidgetText>,
-    palette: &ThemePalette,
-) -> egui::Response {
-    let mut btn = egui::Button::new(label)
-        .small()
-        .corner_radius(CornerRadius::same(6))
-        .min_size(egui::vec2(0.0, SUBHEADER_CONTROL_HEIGHT));
-    if !enabled {
-        btn = btn
-            .fill(palette.side_panel_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    } else if active {
-        btn = btn
-            .fill(palette.hover_selection_tint)
-            .stroke(Stroke::new(1.0_f32, palette.accent));
-    } else {
-        btn = btn
-            .fill(palette.elevated_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    }
-    ui.add_enabled(enabled, btn)
-}
-
-/// Render a unified compact square subheader toggle button matching `subheader_icon_toggle_button`
+/// Render a unified compact square subheader toggle button matching `subheader_icon_button`
 /// dimensions (26×22) for single-glyph toggles such as `¶`.
 fn subheader_square_toggle_button(
     ui: &mut Ui,
@@ -2379,52 +2352,6 @@ fn subheader_icon_button(
             palette.elevated_bg
         } else {
             palette.side_panel_bg
-        };
-        paint_icon(ui.painter(), icon, resp.rect.center(), fg, fill_bg, 13.0);
-    }
-    resp
-}
-
-/// Render a unified compact subheader icon-only toggle button with a centered pixel-snapped
-/// vector icon and active accent border/fill when `active == true`.
-fn subheader_icon_toggle_button(
-    ui: &mut Ui,
-    icon: IconKind,
-    active: bool,
-    enabled: bool,
-    tooltip: &str,
-    palette: &ThemePalette,
-) -> egui::Response {
-    let mut btn = egui::Button::new("")
-        .small()
-        .corner_radius(CornerRadius::same(6))
-        .min_size(egui::vec2(26.0, SUBHEADER_CONTROL_HEIGHT));
-    if !enabled {
-        btn = btn
-            .fill(palette.side_panel_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    } else if active {
-        btn = btn
-            .fill(palette.hover_selection_tint)
-            .stroke(Stroke::new(1.0_f32, palette.accent));
-    } else {
-        btn = btn
-            .fill(palette.elevated_bg)
-            .stroke(Stroke::new(1.0_f32, palette.divider));
-    }
-    let resp = ui.add_enabled(enabled, btn).on_hover_text(tooltip);
-    if ui.is_rect_visible(resp.rect) {
-        let fg = if !enabled {
-            ui.visuals().weak_text_color()
-        } else if active {
-            palette.accent
-        } else {
-            palette.muted_text
-        };
-        let fill_bg = if active || (resp.hovered() && enabled) {
-            palette.hover_selection_tint
-        } else {
-            palette.elevated_bg
         };
         paint_icon(ui.painter(), icon, resp.rect.center(), fg, fill_bg, 13.0);
     }
