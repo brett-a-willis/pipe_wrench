@@ -242,31 +242,31 @@ fn show_edit_segment_window(ctx: &Context, state: &mut SessionState, settings: &
                 close = true;
             }
             ui.label("Replace the raw contents of this segment:");
-        let resp = ui.add(
-            TextEdit::singleline(&mut dlg.text)
-                .font(egui::TextStyle::Monospace)
-                .desired_width(f32::INFINITY),
-        );
-        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            commit = true;
-        }
-        if let Some(ref err) = dlg.error {
-            ui.add_space(4.0);
-            ui.colored_label(
-                crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red,
-                err,
+            let resp = ui.add(
+                TextEdit::singleline(&mut dlg.text)
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(f32::INFINITY),
             );
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            if ui.button("OK").clicked() {
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 commit = true;
             }
-            if ui.button("Cancel").clicked() {
-                close = true;
+            if let Some(ref err) = dlg.error {
+                ui.add_space(4.0);
+                ui.colored_label(
+                    crate::ui::theme::ThemePalette::for_visuals(ui.visuals()).accent_red,
+                    err,
+                );
             }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("OK").clicked() {
+                    commit = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
         });
-    });
 
     if commit {
         match state.edit_segment_raw(dlg.segment_index, &dlg.text, settings) {

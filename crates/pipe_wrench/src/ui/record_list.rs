@@ -302,7 +302,10 @@ pub fn show_record_list(
             let alt = i.modifiers.alt;
 
             if cmd && !shift && !alt && i.key_pressed(egui::Key::V) {
-                let has_paste_ev = i.events.iter().any(|ev| matches!(ev, egui::Event::Paste(_)));
+                let has_paste_ev = i
+                    .events
+                    .iter()
+                    .any(|ev| matches!(ev, egui::Event::Paste(_)));
                 if !has_paste_ev {
                     paste_key_without_event = true;
                 }
@@ -713,32 +716,31 @@ pub fn show_record_list(
 
                         // Full-row click, right-click context menu, and drag-and-drop hit-testing (zero dead zones, D-29).
                         let row_resp = row.response();
-                        let row_flash_alpha = if let Some(ts) =
-                            state.row_flash_timestamps.get(&doc_idx)
-                        {
-                            let t = (1.0 - ts.elapsed().as_secs_f32() / FLASH_DURATION_SECS)
-                                .clamp(0.0, 1.0);
-                            t * t
-                        } else if flash_strength > 0.0 {
-                            let matches_target = match flash_target.as_ref() {
-                                Some(MessagesFlashTarget::AllVisibleRows) => true,
-                                Some(MessagesFlashTarget::RowRange(range)) => {
-                                    range.contains(&doc_idx)
+                        let row_flash_alpha =
+                            if let Some(ts) = state.row_flash_timestamps.get(&doc_idx) {
+                                let t = (1.0 - ts.elapsed().as_secs_f32() / FLASH_DURATION_SECS)
+                                    .clamp(0.0, 1.0);
+                                t * t
+                            } else if flash_strength > 0.0 {
+                                let matches_target = match flash_target.as_ref() {
+                                    Some(MessagesFlashTarget::AllVisibleRows) => true,
+                                    Some(MessagesFlashTarget::RowRange(range)) => {
+                                        range.contains(&doc_idx)
+                                    }
+                                    Some(MessagesFlashTarget::RowIndices(indices)) => {
+                                        indices.contains(&doc_idx)
+                                    }
+                                    Some(MessagesFlashTarget::ContainerAndActiveRow) => is_primary,
+                                    None => false,
+                                };
+                                if matches_target {
+                                    flash_strength
+                                } else {
+                                    0.0
                                 }
-                                Some(MessagesFlashTarget::RowIndices(indices)) => {
-                                    indices.contains(&doc_idx)
-                                }
-                                Some(MessagesFlashTarget::ContainerAndActiveRow) => is_primary,
-                                None => false,
-                            };
-                            if matches_target {
-                                flash_strength
                             } else {
                                 0.0
-                            }
-                        } else {
-                            0.0
-                        };
+                            };
                         if row_flash_alpha > 0.0 {
                             row_resp.ctx.layer_painter(row_resp.layer_id).rect_filled(
                                 row_resp.rect,
@@ -914,7 +916,10 @@ pub fn show_record_list(
                 ui.painter().rect_stroke(
                     clip_rect.shrink(1.0),
                     CornerRadius::same(2),
-                    Stroke::new(2.0_f32, palette.accent.gamma_multiply(0.65 * flash_strength)),
+                    Stroke::new(
+                        2.0_f32,
+                        palette.accent.gamma_multiply(0.65 * flash_strength),
+                    ),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -1245,11 +1250,14 @@ mod tests {
         };
 
         // Shift+Down extends selection from 0 to 0..=1
-        let _ = ctx.run(key_press(egui::Key::ArrowDown, egui::Modifiers::SHIFT), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                show_record_list(ui, &mut state, &settings);
-            });
-        });
+        let _ = ctx.run(
+            key_press(egui::Key::ArrowDown, egui::Modifiers::SHIFT),
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show_record_list(ui, &mut state, &settings);
+                });
+            },
+        );
         assert_eq!(
             state.selected_records.iter().copied().collect::<Vec<_>>(),
             vec![0, 1]
@@ -1360,16 +1368,17 @@ mod tests {
                 });
         });
 
-        let click_input = |pos: egui::Pos2, pressed: bool, modifiers: egui::Modifiers| egui::RawInput {
-            modifiers,
-            events: vec![egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
+        let click_input =
+            |pos: egui::Pos2, pressed: bool, modifiers: egui::Modifiers| egui::RawInput {
                 modifiers,
-            }],
-            ..Default::default()
-        };
+                events: vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
 
         // Simulate Click
         let _ = ctx.run(

@@ -3758,7 +3758,8 @@ fn shortcut_sections() -> &'static [ShortcutSection] {
                 },
                 ShortcutEntry {
                     keys: "Escape",
-                    description: "Close Active Modal / Find Bar / Clear Filter / Cancel Inline Edit",
+                    description:
+                        "Close Active Modal / Find Bar / Clear Filter / Cancel Inline Edit",
                 },
             ],
         },

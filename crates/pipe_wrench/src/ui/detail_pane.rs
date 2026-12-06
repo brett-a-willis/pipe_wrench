@@ -2285,10 +2285,8 @@ fn render_delimiters_pill(
             let total_w = prefix_galley.size().x + spacing_x + delim_galley.size().x;
             let (rect, resp) =
                 ui.allocate_exact_size(egui::vec2(total_w, inner_h), egui::Sense::hover());
-            let prefix_pos = egui::pos2(
-                rect.left(),
-                rect.center().y - prefix_galley.size().y * 0.5,
-            );
+            let prefix_pos =
+                egui::pos2(rect.left(), rect.center().y - prefix_galley.size().y * 0.5);
             let delim_pos = egui::pos2(
                 rect.left() + prefix_galley.size().x + spacing_x,
                 rect.center().y - delim_galley.size().y * 0.5,
@@ -2409,8 +2407,11 @@ mod tests {
                     let theme_palette = ThemePalette::for_visuals(ui.visuals());
                     let editor_palette = EditorPalette::for_visuals(ui.visuals());
                     let delim_font = egui::TextStyle::Monospace.resolve(ui.style());
-                    let delim_job =
-                        build_delimiters_pill_job(Delimiters::STANDARD, delim_font, &editor_palette);
+                    let delim_job = build_delimiters_pill_job(
+                        Delimiters::STANDARD,
+                        delim_font,
+                        &editor_palette,
+                    );
                     pill_h = render_delimiters_pill(ui, delim_job, &theme_palette)
                         .rect
                         .height();
