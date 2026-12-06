@@ -35,7 +35,7 @@ pub enum IconKind {
     Delete,
     /// Delimiter bars (`Change Message Delimiters`).
     Delimiters,
-    /// Backslash + asterisk/sparkle (`Decode Escape Sequences`).
+    /// Backslash-asterisk-backslash `\*\` (`Decode Escape Sequences`).
     DecodeEscapes,
     /// Return arrow `↵` (`Insert Line Break`).
     InsertLineBreak,
@@ -259,13 +259,14 @@ pub fn paint_icon(
             painter.line_segment([p(0.2, 4.0), p(5.4, 4.0)], thin);
         }
         IconKind::DecodeEscapes => {
-            // Stylized `\*` (backslash + 6-ray asterisk/sparkle) for HL7 escape decoding
-            painter.line_segment([p(-5.2, -4.6), p(-1.4, 4.6)], stroke);
-            let ax = 2.4_f32;
-            let ay = -0.3_f32;
-            painter.line_segment([p(ax, ay - 3.4), p(ax, ay + 3.4)], thin);
-            painter.line_segment([p(ax - 2.9, ay - 1.7), p(ax + 2.9, ay + 1.7)], thin);
-            painter.line_segment([p(ax + 2.9, ay - 1.7), p(ax - 2.9, ay + 1.7)], thin);
+            // Stylized `\*\` (backslash + 6-ray asterisk + backslash) for HL7 escape decoding
+            painter.line_segment([p(-5.8, -4.4), p(-3.0, 4.4)], thin);
+            let ax = 0.0_f32;
+            let ay = -0.2_f32;
+            painter.line_segment([p(ax, ay - 3.0), p(ax, ay + 3.0)], thin);
+            painter.line_segment([p(ax - 2.5, ay - 1.5), p(ax + 2.5, ay + 1.5)], thin);
+            painter.line_segment([p(ax + 2.5, ay - 1.5), p(ax - 2.5, ay + 1.5)], thin);
+            painter.line_segment([p(3.0, -4.4), p(5.8, 4.4)], thin);
         }
         IconKind::ExpandAll => {
             // Outward vertical chevrons (up above, down below)

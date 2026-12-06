@@ -6208,7 +6208,7 @@ fn explain_cant_edit_address(address: FieldAddress, settings: &AppSettings) -> S
     }
     if settings.decode_escape_sequences {
         return format!(
-            "Can't edit {address} while Decode Escape Sequences (\\*) is active.\n\nInline editing in the Segment Accordion is disabled in decoded preview mode so decoded text doesn't overwrite raw HL7 escape sequences (such as \\F\\, \\S\\, \\T\\, \\R\\, \\E\\, or \\.br\\).\n\nToggle Decode Escape Sequences (\\*) off in the Segment Accordion header (or View menu) to edit inline, or edit directly in the Raw Message Editor."
+            "Can't edit {address} while Decode Escape Sequences (\\*\\) is active.\n\nInline editing in the Segment Accordion is disabled in decoded preview mode so decoded text doesn't overwrite raw HL7 escape sequences (such as \\F\\, \\S\\, \\T\\, \\R\\, \\E\\, or \\.br\\).\n\nToggle Decode Escape Sequences (\\*\\) off in the Segment Accordion header (or View menu) to edit inline, or edit directly in the Raw Message Editor."
         );
     }
     format!(
@@ -6232,7 +6232,7 @@ fn explain_cant_edit_field_row(
             .address
             .map_or_else(|| "this field".to_string(), |a| a.to_string());
         return format!(
-            "Can't edit {addr_label} while Decode Escape Sequences (\\*) is active.\n\nInline editing in the Segment Accordion is disabled in decoded preview mode so decoded text doesn't overwrite raw HL7 escape sequences (such as \\F\\, \\S\\, \\T\\, \\R\\, \\E\\, or \\.br\\).\n\nToggle Decode Escape Sequences (\\*) off in the Segment Accordion header (or View menu) to edit inline, or edit directly in the Raw Message Editor."
+            "Can't edit {addr_label} while Decode Escape Sequences (\\*\\) is active.\n\nInline editing in the Segment Accordion is disabled in decoded preview mode so decoded text doesn't overwrite raw HL7 escape sequences (such as \\F\\, \\S\\, \\T\\, \\R\\, \\E\\, or \\.br\\).\n\nToggle Decode Escape Sequences (\\*\\) off in the Segment Accordion header (or View menu) to edit inline, or edit directly in the Raw Message Editor."
         );
     }
     if frow.is_parsed_marker || frow.address.is_none() {

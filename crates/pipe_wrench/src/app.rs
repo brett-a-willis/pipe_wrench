@@ -514,16 +514,16 @@ impl PipeWrenchApp {
                 icon_submenu_button(
                     ui,
                     IconKind::Settings,
-                    "SAVE-TERM Policy",
+                    "Line Endings on Save",
                     true,
                     None,
                     |ui| {
                         let mut changed = false;
                         for (label, val) in [
                             ("Preserve source (default)", SaveTerminatorSetting::Preserve),
-                            ("CR (0x0D)", SaveTerminatorSetting::Cr),
-                            ("CRLF (0x0D 0x0A)", SaveTerminatorSetting::CrLf),
-                            ("LF (0x0A)", SaveTerminatorSetting::Lf),
+                            ("CR (\\r / 0x0D)", SaveTerminatorSetting::Cr),
+                            ("CRLF (\\r\\n / 0x0D 0x0A)", SaveTerminatorSetting::CrLf),
+                            ("LF (\\n / 0x0A)", SaveTerminatorSetting::Lf),
                         ] {
                             if ui
                                 .radio_value(&mut self.settings.save_terminator, val, label)
@@ -540,7 +540,10 @@ impl PipeWrenchApp {
                 if ui
                     .checkbox(
                         &mut self.settings.disk_envelope_on_save,
-                        "Disk Envelope Characters (MLLP)",
+                        "Include MLLP Framing on Save",
+                    )
+                    .on_hover_text(
+                        "Wrap each saved or copied HL7 message in MLLP Start/End framing bytes (default: off)",
                     )
                     .changed()
                 {
@@ -765,7 +768,7 @@ impl PipeWrenchApp {
                 if icon_menu_button(
                     ui,
                     IconKind::Paste,
-                    "Paste Message(s)",
+                    "Paste Message(s) (Insert)",
                     Some("Ctrl+V"),
                     true,
                 )
@@ -778,7 +781,7 @@ impl PipeWrenchApp {
                         &self.settings,
                     );
                 }
-                if icon_menu_button(ui, IconKind::Paste, "Paste (Replace List)", None, true)
+                if icon_menu_button(ui, IconKind::Paste, "Paste & Replace List", None, true)
                     .clicked()
                 {
                     ui.close_menu();
@@ -792,14 +795,6 @@ impl PipeWrenchApp {
                             &self.settings,
                         );
                     }
-                }
-                if icon_menu_button(ui, IconKind::Paste, "Paste Append", None, true).clicked() {
-                    ui.close_menu();
-                    let _ = self.state.paste_from_clipboard_result(
-                        read_clipboard_text(ctx),
-                        false,
-                        &self.settings,
-                    );
                 }
             });
 
@@ -847,7 +842,7 @@ impl PipeWrenchApp {
                     ui,
                     IconKind::DecodeEscapes,
                     &mut self.settings.decode_escape_sequences,
-                    "Decode Escape Sequences (Read-Only)",
+                    "Decode Escape Sequences (\\*\\, Read-Only)",
                     Some(view_palette.accent),
                 )
                 .changed()
@@ -855,7 +850,7 @@ impl PipeWrenchApp {
                     rebuild = true;
                 }
                 if ui
-                    .checkbox(&mut self.settings.show_raw_pane, "Show Raw Pane")
+                    .checkbox(&mut self.settings.show_raw_pane, "Show Raw Message Editor")
                     .changed()
                 {
                     self.settings.save_default();
@@ -863,7 +858,10 @@ impl PipeWrenchApp {
                 if ui
                     .checkbox(
                         &mut self.settings.show_control_chars,
-                        "Show Control Characters (¶)",
+                        "Show Line Endings & Control Characters (¶)",
+                    )
+                    .on_hover_text(
+                        "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, →)",
                     )
                     .changed()
                 {
@@ -958,7 +956,7 @@ impl PipeWrenchApp {
                 if icon_menu_button(
                     ui,
                     IconKind::Sort,
-                    "Sort Messages by MSH-7 (Ascending)",
+                    "Sort Messages by Timestamp (MSH-7, Ascending)",
                     None,
                     can_sort,
                 )
@@ -972,7 +970,7 @@ impl PipeWrenchApp {
                 if icon_menu_button(
                     ui,
                     IconKind::Sort,
-                    "Sort Messages by MSH-7 (Descending)",
+                    "Sort Messages by Timestamp (MSH-7, Descending)",
                     None,
                     can_sort,
                 )
@@ -1053,14 +1051,8 @@ impl PipeWrenchApp {
             });
 
             ui.menu_button("Network", |ui| {
-                if icon_menu_button(
-                    ui,
-                    IconKind::Network,
-                    "Toggle Docked TCP/IP Panel",
-                    None,
-                    true,
-                )
-                .clicked()
+                if icon_menu_button(ui, IconKind::Network, "Toggle TCP/IP Panel", None, true)
+                    .clicked()
                 {
                     ui.close_menu();
                     self.state.network.toggle_dock();
