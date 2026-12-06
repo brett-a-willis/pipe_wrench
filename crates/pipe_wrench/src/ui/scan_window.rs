@@ -20,6 +20,7 @@ use hl7_core::{
 
 use crate::config::AppSettings;
 use crate::state::SessionState;
+use crate::ui::icons::show_modal_header;
 
 /// Sortable columns in the GUI Directory Scan table (`SCAN-13`, `SORT-3`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -319,11 +320,15 @@ pub fn show_directory_scan_window(ctx: &Context, state: &mut SessionState, setti
     let mut sort_clicked: Option<ScanSortColumn> = None;
 
     Window::new("Directory Scan — Headless Message Counter")
-        .open(&mut open)
+        .title_bar(false)
+        .collapsible(false)
         .resizable(true)
         .default_width(920.0)
         .default_height(600.0)
         .show(ctx, |ui| {
+            if show_modal_header(ui, "Directory Scan — Headless Message Counter") {
+                open = false;
+            }
             // Directory & pattern inputs (SCAN-1)
             ui.horizontal(|ui| {
                 ui.label("Directory:");

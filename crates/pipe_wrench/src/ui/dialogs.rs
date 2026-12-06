@@ -10,7 +10,7 @@ use hl7_core::{
 use crate::config::AppSettings;
 use crate::state::SessionState;
 use crate::strings;
-use crate::ui::icons::{icon_labeled_button, IconKind};
+use crate::ui::icons::{icon_labeled_button, show_modal_header, IconKind};
 use crate::ui::theme::{add_action_button_job, ThemePalette};
 
 /// State for the Edit Record (raw multiline) dialog (EDIT-2).
@@ -226,17 +226,22 @@ fn show_edit_segment_window(ctx: &Context, state: &mut SessionState, settings: &
     let mut close = false;
     let mut commit = false;
 
-    Window::new(format!(
+    let header_title = format!(
         "Edit Segment #{} (Record #{})",
         dlg.segment_index + 1,
         dlg.record_index + 1
-    ))
-    .collapsible(false)
-    .resizable(true)
-    .default_width(560.0)
-    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-    .show(ctx, |ui| {
-        ui.label("Replace the raw contents of this segment:");
+    );
+    Window::new(&header_title)
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            if show_modal_header(ui, &header_title) {
+                close = true;
+            }
+            ui.label("Replace the raw contents of this segment:");
         let resp = ui.add(
             TextEdit::singleline(&mut dlg.text)
                 .font(egui::TextStyle::Monospace)
@@ -290,12 +295,16 @@ fn show_insert_segment_window(ctx: &Context, state: &mut SessionState, settings:
         InsertSegmentMode::AtEnd => "Insert Segment at End".to_string(),
     };
 
-    Window::new(title)
+    Window::new(&title)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(520.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, &title) {
+                close = true;
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.weak("Presets:");
                 for (label, preset) in [
@@ -371,13 +380,18 @@ fn show_edit_record_window(ctx: &Context, state: &mut SessionState, settings: &A
     let mut close = false;
     let mut commit = false;
 
-    Window::new(format!("Edit Record #{}", dlg.record_index + 1))
+    let header_title = format!("Edit Record #{}", dlg.record_index + 1);
+    Window::new(&header_title)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(640.0)
         .default_height(360.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, &header_title) {
+                close = true;
+            }
             ui.horizontal(|ui| {
                 if ui.button(strings::BTN_INSERT_EOS).clicked() {
                     dlg.insert_end_of_segment();
@@ -442,12 +456,17 @@ fn show_edit_field_window(ctx: &Context, state: &mut SessionState, settings: &Ap
     let mut close = false;
     let mut submit_mode: Option<bool> = None; // Some(escape_delimiters)
 
-    Window::new(format!("Edit Field {}", dlg.address))
+    let header_title = format!("Edit Field {}", dlg.address);
+    Window::new(&header_title)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, &header_title) {
+                close = true;
+            }
             ui.label(format!("Address: {}", dlg.address));
             let resp = ui.add(
                 TextEdit::singleline(&mut dlg.value)
@@ -515,11 +534,15 @@ fn show_assign_field_window(ctx: &Context, state: &mut SessionState, settings: &
     let mut submit = false;
 
     Window::new("Assign Value to Field")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .default_width(420.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, "Assign Value to Field") {
+                close = true;
+            }
             ui.horizontal(|ui| {
                 ui.label("Field Address (e.g. PID-5-1):");
                 ui.text_edit_singleline(&mut dlg.address_input);
@@ -591,11 +614,15 @@ fn show_replace_window(ctx: &Context, state: &mut SessionState, settings: &AppSe
     let mut submit = false;
 
     Window::new("Replace")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .default_width(440.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, "Replace") {
+                close = true;
+            }
             ui.horizontal(|ui| {
                 ui.label("Find:");
                 ui.text_edit_singleline(&mut dlg.find_text);
@@ -705,11 +732,15 @@ fn show_change_delimiters_window(ctx: &Context, state: &mut SessionState, settin
     let mut submit = false;
 
     Window::new("Change Message Delimiters")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .default_width(460.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, "Change Message Delimiters") {
+                close = true;
+            }
             let palette = crate::ui::theme::ThemePalette::for_visuals(ui.visuals());
             ui.colored_label(palette.warning, strings::WARN_CHANGE_DELIMITERS);
             ui.add_space(8.0);
@@ -803,10 +834,14 @@ fn show_delete_confirm_window(ctx: &Context, state: &mut SessionState, settings:
     };
 
     Window::new(title)
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, title) {
+                close = true;
+            }
             ui.label(prompt);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -844,6 +879,11 @@ fn show_delete_confirm_window(ctx: &Context, state: &mut SessionState, settings:
                 let cmd = Box::new(DeleteRecordsCmd::selected(indices));
                 if let Err(e) = state.execute_command(cmd, settings) {
                     state.modal_alert = Some(e.to_string());
+                } else {
+                    state.trigger_messages_change_cue(
+                        crate::state::MessagesChangeKind::Deleted,
+                        crate::state::MessagesFlashTarget::ContainerAndActiveRow,
+                    );
                 }
             }
             DeleteConfirmDialog::ClearField {
@@ -874,12 +914,16 @@ fn show_modal_alert_window(ctx: &Context, state: &mut SessionState) {
     };
     let mut close = false;
     Window::new("Notice")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .max_width(440.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.set_max_width(420.0);
+            if show_modal_header(ui, "Notice") {
+                close = true;
+            }
             ui.label(&msg);
             ui.add_space(8.0);
             if ui.button("OK").clicked() {
@@ -898,10 +942,14 @@ fn show_undo_warning_window(ctx: &Context, state: &mut SessionState) {
     let mut dismiss = false;
     let mut clear_history = false;
     Window::new("Undo Memory Limit Warning")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, "Undo Memory Limit Warning") {
+                dismiss = true;
+            }
             ui.label(format!(
                 "Undo history is using {} KiB (configured warning threshold: {} KiB).",
                 warn.current_bytes / 1024,

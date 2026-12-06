@@ -191,7 +191,7 @@ impl Default for SenderProfile {
             envelope: MllpEnvelope::DEFAULT,
             connect_timeout_seconds: 10.0,
             delay_after_connect_seconds: 0.0,
-            delay_between_records_seconds: 0.0,
+            delay_between_records_seconds: 0.05,
             wait_for_ack: true,
             respect_ack_modes: false,
             ack_wait_seconds: 10.0,

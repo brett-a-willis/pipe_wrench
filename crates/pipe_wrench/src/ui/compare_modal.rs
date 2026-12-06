@@ -9,7 +9,7 @@ use hl7_core::{CharDiffKind, CharDiffSpan, DiffChangeKind};
 
 use crate::config::AppSettings;
 use crate::state::{normalize_hl7_for_multiline, SessionState, UniqueValuesSortColumn};
-use crate::ui::icons::{icon_labeled_button, paint_icon, IconKind};
+use crate::ui::icons::{icon_labeled_button, paint_icon, show_modal_header, IconKind};
 use crate::ui::theme::{DiffPalette, ThemePalette};
 
 /// Render the **Unique Values / Field Distribution** modal when open.
@@ -38,9 +38,9 @@ pub fn show_unique_values_modal(ctx: &Context, state: &mut SessionState, setting
     let max_window_h = (ctx.screen_rect().height() - 96.0).max(260.0);
     let default_window_h = 420.0_f32.min(max_window_h);
 
-    egui::Window::new(title)
+    egui::Window::new(&title)
         .id(egui::Id::new("unique_values_distribution_modal"))
-        .open(&mut open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .default_size([560.0, default_window_h])
@@ -48,6 +48,9 @@ pub fn show_unique_values_modal(ctx: &Context, state: &mut SessionState, setting
         .max_height(max_window_h)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, &title) {
+                open = false;
+            }
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!(
@@ -298,7 +301,7 @@ pub fn show_compare_messages_modal(
         let scroll_to_active = modal_snap.scroll_to_active_diff;
         let reset_scroll = modal_snap.reset_scroll_to_top_left;
 
-        let render_contents = |ui: &mut egui::Ui| {
+        let mut render_contents = |ui: &mut egui::Ui| {
             if is_baseline_setup {
                 let avail_w = ui.available_width();
                 let col_gap = 12.0_f32;
@@ -1256,13 +1259,18 @@ pub fn show_compare_messages_modal(
         if class == egui::ViewportClass::Embedded {
             egui::Window::new("Compare HL7 Messages")
                 .id(egui::Id::new("winmerge_compare_messages_modal"))
-                .open(&mut open)
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(true)
-                .default_size([1120.0, 660.0])
+                .default_size([1120.0, 700.0])
                 .min_size([720.0, 380.0])
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(vp_ctx, render_contents);
+                .show(vp_ctx, |ui| {
+                    if show_modal_header(ui, "Compare HL7 Messages") {
+                        open = false;
+                    }
+                    render_contents(ui);
+                });
         } else {
             egui::CentralPanel::default().show(vp_ctx, render_contents);
         }

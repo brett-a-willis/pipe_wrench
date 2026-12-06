@@ -113,6 +113,10 @@ pub enum IconKind {
     CollapseAll,
     /// Visibility eye (`Show Empty`).
     ShowEmpty,
+    /// Window pop-out / detach icon (`Undock`).
+    Undock,
+    /// Window dock-in / attach icon (`Redock`).
+    Redock,
 }
 
 /// Standardized inline icon canvas size (`14.0 px`).
@@ -304,6 +308,35 @@ pub fn paint_icon(
             painter.add(egui::Shape::line(upper, thin));
             painter.add(egui::Shape::line(lower, thin));
             painter.circle_filled(p(0.0, 0.0), 1.8 * s, fg);
+        }
+        IconKind::Undock => {
+            // Crisp window frame + top-right pop-out arrow
+            let box_pts = vec![
+                p(1.0, -4.6),
+                p(-4.8, -4.6),
+                p(-4.8, 4.8),
+                p(4.6, 4.8),
+                p(4.6, -1.0),
+            ];
+            painter.add(egui::Shape::line(box_pts, thin));
+            painter.line_segment([p(-0.4, 0.4), p(4.8, -4.8)], stroke);
+            painter.line_segment([p(1.4, -4.8), p(4.8, -4.8)], stroke);
+            painter.line_segment([p(4.8, -1.4), p(4.8, -4.8)], stroke);
+        }
+        IconKind::Redock => {
+            // Crisp window frame + bottom-left dock-in arrow
+            let box_pts = vec![
+                p(-4.8, -4.6),
+                p(4.6, -4.6),
+                p(4.6, 4.8),
+                p(-4.8, 4.8),
+                p(-4.8, -4.6),
+            ];
+            painter.add(egui::Shape::line(box_pts, thin));
+            painter.line_segment([p(-4.6, 1.4), p(4.4, 1.4)], thin);
+            painter.line_segment([p(0.0, -3.6), p(0.0, 0.4)], stroke);
+            painter.line_segment([p(-2.2, -1.6), p(0.0, 0.4)], stroke);
+            painter.line_segment([p(2.2, -1.6), p(0.0, 0.4)], stroke);
         }
         IconKind::InsertLineBreak => {
             // Clean `↵` return arrow
@@ -972,4 +1005,51 @@ pub fn icon_toggle_button(
         );
     }
     resp
+}
+
+/// Standardized modal/dialog header with a left-aligned title and a right-aligned `×` icon-only
+/// Close button (`CONTROL_HEIGHT × CONTROL_HEIGHT`) vertically centered on the same midline.
+///
+/// Returns `true` when the Close button is clicked.
+pub fn show_modal_header(ui: &mut Ui, title: &str) -> bool {
+    let mut close_clicked = false;
+    let w = ui.available_width();
+    let ctrl_h = crate::ui::theme::CONTROL_HEIGHT;
+    let title_max_w = (w - ctrl_h - 8.0).max(40.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, ctrl_h),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            crate::ui::theme::apply_unified_control_metrics(ui);
+            ui.allocate_ui_with_layout(
+                egui::vec2(title_max_w, ctrl_h),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(title).heading().strong())
+                            .wrap_mode(egui::TextWrapMode::Truncate)
+                            .selectable(false),
+                    );
+                },
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(
+                    ui,
+                    IconKind::Close,
+                    true,
+                    None,
+                    egui::vec2(ctrl_h, ctrl_h),
+                    "Close (Esc)",
+                )
+                .clicked()
+                {
+                    close_clicked = true;
+                }
+            });
+        },
+    );
+    ui.add_space(4.0);
+    ui.separator();
+    ui.add_space(4.0);
+    close_clicked
 }

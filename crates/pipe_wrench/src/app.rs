@@ -14,8 +14,8 @@ use crate::strings;
 use crate::ui::detail_pane::DetailPaneAction;
 use crate::ui::icons::{
     icon_button, icon_labeled_button, icon_menu_button, icon_menu_button_tinted,
-    icon_submenu_button, icon_toggle_button, icon_toggle_labeled_button, paint_icon, IconKind,
-    ICON_SIZE_INLINE,
+    icon_submenu_button, icon_toggle_button, icon_toggle_labeled_button, paint_icon,
+    show_modal_header, IconKind, ICON_SIZE_INLINE,
 };
 use crate::ui::net_panels::TcpIpDockTab;
 use crate::ui::record_list::RecordListAction;
@@ -375,11 +375,18 @@ impl PipeWrenchApp {
         } else if ctx.input_mut(|i| i.consume_shortcut(&find_sc)) && has_messages {
             self.state.open_find_panel();
         }
-        if self.state.about_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.state.shortcuts_help_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            if !self.state.shortcuts_filter_query.is_empty() {
+                self.state.shortcuts_filter_query.clear();
+            } else {
+                self.state.shortcuts_help_open = false;
+            }
+        } else if self.state.about_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.state.about_open = false;
         } else if self.state.search_bar_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.state.close_find_replace_panel();
         } else if (self.state.has_active_filter() || self.state.filtered_record_indices.is_some())
+            && self.state.selected_records.len() <= 1
             && !self.state.record_jump_active
             && !ctx.wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(Key::Escape))
@@ -1131,12 +1138,16 @@ impl PipeWrenchApp {
 
             egui::Window::new("Large File Memory Guardrail")
                 .id(egui::Id::new("large_file_memory_guardrail_modal"))
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .min_width(470.0)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.set_max_width(490.0);
+                    if show_modal_header(ui, "Large File Memory Guardrail") {
+                        cancel_load = true;
+                    }
                     egui::Frame::NONE
                         .fill(palette.warning_bg)
                         .stroke(egui::Stroke::new(1.0_f32, palette.warning_border))
@@ -1241,10 +1252,15 @@ impl PipeWrenchApp {
         // FO-11: Non-HL7 recovery confirmation prompt.
         if let Some((paths, append)) = self.state.pending_non_hl7_paths.clone() {
             egui::Window::new("Non-HL7 Content Detected")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
+                    if show_modal_header(ui, "Non-HL7 Content Detected") {
+                        self.state.pending_non_hl7_paths = None;
+                        self.state.status_message = "Load canceled.".to_string();
+                    }
                     ui.label(strings::PROMPT_NON_HL7_RECOVERY);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -1273,10 +1289,14 @@ impl PipeWrenchApp {
             let mut close_picker = false;
             let mut load_chosen: Option<Vec<String>> = None;
             egui::Window::new("Select Archive Entries to Load")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(true)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
+                    if show_modal_header(ui, "Select Archive Entries to Load") {
+                        close_picker = true;
+                    }
                     ui.label(format!(
                         "'{}' contains {} entries:",
                         zip_path.display(),
@@ -1333,10 +1353,14 @@ impl PipeWrenchApp {
         // FS-8: Unsaved changes confirmation modal.
         if let Some(pending) = self.state.pending_unsaved_action.clone() {
             egui::Window::new("Unsaved Changes")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
+                    if show_modal_header(ui, "Unsaved Changes") {
+                        self.state.pending_unsaved_action = None;
+                    }
                     ui.label(strings::PROMPT_UNSAVED_CHANGES);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -1361,10 +1385,14 @@ impl PipeWrenchApp {
             let mut close = false;
             let mut open_ext = false;
             egui::Window::new("No HL7 Messages Found")
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
+                    if show_modal_header(ui, "No HL7 Messages Found") {
+                        close = true;
+                    }
                     ui.label(strings::MSG_NO_HL7_RECORDS_FOUND);
                     ui.label("Would you like to open the file in the configured external editor / OS viewer?");
                     ui.add_space(8.0);
@@ -1393,10 +1421,14 @@ impl PipeWrenchApp {
             let mut open = self.state.preferences_open;
             let mut remove_idx = None;
             egui::Window::new("Preferences")
-                .open(&mut open)
+                .title_bar(false)
+                .collapsible(false)
                 .resizable(true)
                 .default_width(520.0)
                 .show(ctx, |ui| {
+                    if show_modal_header(ui, "Preferences") {
+                        open = false;
+                    }
                     ui.heading("File Open / Save Filter Patterns (FO-1, FO-2)");
                     ui.horizontal(|ui| {
                         ui.label("New pattern (e.g. *.msg):");
@@ -1502,54 +1534,7 @@ impl PipeWrenchApp {
 
         // NFR-6: Keyboard Shortcuts Reference Window.
         if self.state.shortcuts_help_open {
-            let mut open = self.state.shortcuts_help_open;
-            egui::Window::new("Keyboard Shortcuts Reference")
-                .open(&mut open)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    for (key, desc) in [
-                        ("Ctrl+O", "Open File(s)"),
-                        ("Ctrl+Shift+O", "Append File(s)"),
-                        ("Ctrl+S", "Save"),
-                        ("Ctrl+Shift+S", "Save As..."),
-                        ("Ctrl+C", "Copy Selected Message(s) in Messages List"),
-                        (
-                            "Ctrl+V",
-                            "Paste HL7 Message(s) from Clipboard (outside text inputs)",
-                        ),
-                        ("Ctrl+Z", "Undo"),
-                        ("Ctrl+Y / Ctrl+Shift+Z", "Redo"),
-                        ("Ctrl+F", "Open Find Panel"),
-                        ("Ctrl+H", "Open Find & Replace Panel"),
-                        (
-                            "Ctrl+Shift+F",
-                            "Toggle Message Filter Bar (Shift+Enter stacks rule)",
-                        ),
-                        ("F3 / Shift+F3", "Find Next / Find Previous Match"),
-                        ("Escape", "Close Find & Replace Panel / Cancel Inline Edit"),
-                        ("F2 / Double-click", "Edit Selected Field Inline"),
-                        (
-                            "Ctrl+Click / Shift+Click",
-                            "Multi-Select Rows (Messages List / Segment Accordion)",
-                        ),
-                        ("Ctrl+R", "Build Report from Selected Field(s)"),
-                        ("Ctrl+G", "Jump to Message Number (Msg # / Total)"),
-                        (
-                            "Ctrl+= / Ctrl+- / Ctrl+0",
-                            "Zoom In / Zoom Out / Reset Zoom (100%)",
-                        ),
-                        ("Ctrl+Scroll Wheel", "Zoom In / Out"),
-                        ("Ctrl+,", "Preferences"),
-                        ("F1", "Keyboard Shortcuts Help"),
-                        ("Arrow / Page / Home / End", "Navigate Messages List"),
-                    ] {
-                        ui.horizontal(|ui| {
-                            ui.strong(format!("{key:<26}"));
-                            ui.label(desc);
-                        });
-                    }
-                });
-            self.state.shortcuts_help_open = open;
+            show_keyboard_shortcuts_modal(ctx, &mut self.state);
         }
 
         // About pipe_wrench modal dialog.
@@ -1572,10 +1557,10 @@ impl PipeWrenchApp {
             let window_frame =
                 egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(16));
 
-            let mut open = self.state.about_open;
+            let open = self.state.about_open;
             let mut close_clicked = false;
             egui::Window::new("About pipe_wrench")
-                .open(&mut open)
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .frame(window_frame)
@@ -1583,6 +1568,9 @@ impl PipeWrenchApp {
                 .show(ctx, |ui| {
                     apply_unified_control_metrics(ui);
                     ui.set_width(444.0);
+                    if show_modal_header(ui, "About pipe_wrench") {
+                        close_clicked = true;
+                    }
 
                     // Header row: 40×40 icon + title + version badge
                     ui.horizontal(|ui| {
@@ -1674,23 +1662,6 @@ impl PipeWrenchApp {
                         )
                         .wrap(),
                     );
-
-                    ui.add_space(12.0);
-                    ui.separator();
-                    ui.add_space(8.0);
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), crate::ui::theme::CONTROL_HEIGHT),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            if icon_labeled_button(ui, IconKind::Close, "Close", true, None)
-                                .on_hover_text("Close About dialog (Esc)")
-                                .clicked()
-                            {
-                                close_clicked = true;
-                            }
-                        },
-                    );
                 });
             self.state.about_open = open && !close_clicked;
         }
@@ -1712,12 +1683,16 @@ impl PipeWrenchApp {
                 crate::state::ScrubPhiMode::InPlaceLoaded => "Scrub PHI in Loaded Messages",
             };
             egui::Window::new(title)
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .default_width(560.0)
                 .max_width(560.0)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
+                    if show_modal_header(ui, title) {
+                        close_dialog = true;
+                    }
                     let palette = ThemePalette::for_visuals(ui.visuals());
                     let _is_dark = palette.is_dark;
                     match dlg.mode {
@@ -3480,8 +3455,8 @@ impl PipeWrenchApp {
                 );
             });
 
-        // Integrated Docked TCP/IP Section with draggable splitter (replacing floating windows, D-26).
-        if self.state.network.docked_open {
+        // Integrated Docked TCP/IP Section with draggable splitter (or floating viewport when undocked).
+        if self.state.network.docked_open && !self.state.network.undocked {
             egui::TopBottomPanel::bottom("docked_tcpip_panel")
                 .resizable(true)
                 .default_height(260.0)
@@ -3570,6 +3545,12 @@ impl PipeWrenchApp {
         dialogs::show_editing_dialogs(ctx, &mut self.state, &self.settings);
         reports::show_reports_and_sort_windows(ctx, &mut self.state, &mut self.settings);
         net_panels::show_network_modals(ctx, &mut self.state.network);
+        net_panels::show_undocked_tcpip_window(
+            ctx,
+            &mut self.state.network,
+            &self.state.doc.records,
+            &self.state.selected_records,
+        );
         scan_window::show_directory_scan_window(ctx, &mut self.state, &self.settings);
 
         // Automated `--screenshot <PATH>` capture lifecycle
@@ -3690,6 +3671,384 @@ fn open_in_external_editor_or_os(
     }
 }
 
+struct ShortcutEntry {
+    keys: &'static str,
+    description: &'static str,
+}
+
+struct ShortcutSection {
+    title: &'static str,
+    scope_badge: &'static str,
+    entries: &'static [ShortcutEntry],
+}
+
+fn shortcut_sections() -> &'static [ShortcutSection] {
+    &[
+        ShortcutSection {
+            title: "Global",
+            scope_badge: "Anywhere in App",
+            entries: &[
+                ShortcutEntry {
+                    keys: "Ctrl+O",
+                    description: "Open File(s)",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+Shift+O",
+                    description: "Append File(s)",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+S",
+                    description: "Save",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+Shift+S",
+                    description: "Save As...",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+Z",
+                    description: "Undo",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+Y / Ctrl+Shift+Z",
+                    description: "Redo",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+F",
+                    description: "Open Find Panel",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+H",
+                    description: "Open Find & Replace Panel",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+Shift+F",
+                    description: "Toggle Message Filter Bar",
+                },
+                ShortcutEntry {
+                    keys: "F3 / Shift+F3",
+                    description: "Find Next / Previous Match",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+G",
+                    description: "Jump to Message Number",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+R",
+                    description: "Build Report from Selected Field(s)",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+Shift+D",
+                    description: "Open Directory Scan",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+= / Ctrl+- / Ctrl+0",
+                    description: "Zoom In / Zoom Out / Reset Zoom (100%)",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+Scroll",
+                    description: "Zoom In / Out",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+,",
+                    description: "Open Preferences",
+                },
+                ShortcutEntry {
+                    keys: "F1",
+                    description: "Open Keyboard Shortcuts Reference",
+                },
+                ShortcutEntry {
+                    keys: "Escape",
+                    description: "Close Active Modal / Find Bar / Clear Filter / Cancel Inline Edit",
+                },
+            ],
+        },
+        ShortcutSection {
+            title: "Messages Pane",
+            scope_badge: "When Messages List is Focused",
+            entries: &[
+                ShortcutEntry {
+                    keys: "Ctrl+A",
+                    description: "Select All Visible Messages",
+                },
+                ShortcutEntry {
+                    keys: "Escape",
+                    description: "Collapse Multi-Selection to Active Row (or Clear Selection)",
+                },
+                ShortcutEntry {
+                    keys: "Up / Down",
+                    description: "Navigate Messages",
+                },
+                ShortcutEntry {
+                    keys: "Shift+Up / Shift+Down",
+                    description: "Extend Range Selection",
+                },
+                ShortcutEntry {
+                    keys: "PageUp / PageDown",
+                    description: "Jump Selection by Viewport Page",
+                },
+                ShortcutEntry {
+                    keys: "Home / End",
+                    description: "Jump to First / Last Message (Shift extends range)",
+                },
+                ShortcutEntry {
+                    keys: "Click / Shift+Click / Ctrl+Click",
+                    description: "Select / Range / Toggle Multi-Select Rows",
+                },
+                ShortcutEntry {
+                    keys: "Alt+Up / Alt+Down",
+                    description: "Move Selected Message(s) Up / Down",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+C",
+                    description: "Copy Selected Message(s) as Raw HL7",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+X",
+                    description: "Cut Selected Message(s)",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+V",
+                    description: "Paste HL7 Message(s) from Clipboard",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+D",
+                    description: "Duplicate Selected Message(s)",
+                },
+                ShortcutEntry {
+                    keys: "Delete / Backspace",
+                    description: "Delete Selected Message(s)",
+                },
+            ],
+        },
+        ShortcutSection {
+            title: "Segment Accordion & Detail Editor",
+            scope_badge: "Detail & Filter Context",
+            entries: &[
+                ShortcutEntry {
+                    keys: "F2 / Double-click",
+                    description: "Edit Selected Field Inline",
+                },
+                ShortcutEntry {
+                    keys: "Escape",
+                    description: "Cancel Uncommitted Raw Message Editor Typing Burst / Inline Edit",
+                },
+                ShortcutEntry {
+                    keys: "Ctrl+Click / Shift+Click",
+                    description: "Multi-Select Segment / Field Rows",
+                },
+                ShortcutEntry {
+                    keys: "Shift+Enter",
+                    description: "Stack Filter Rule (when Filter Bar is active)",
+                },
+            ],
+        },
+    ]
+}
+
+fn platform_key_label(token: &str) -> &str {
+    if cfg!(target_os = "macos") && token == "Ctrl" {
+        "Cmd"
+    } else {
+        token
+    }
+}
+
+fn render_key_combo_badges(ui: &mut egui::Ui, combo: &str, palette: &ThemePalette) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        let alternatives: Vec<&str> = combo.split(" / ").collect();
+        for (alt_idx, alt) in alternatives.iter().enumerate() {
+            if alt_idx > 0 {
+                ui.label(egui::RichText::new("/").small().color(palette.muted_text));
+            }
+            let parts: Vec<&str> = alt.split('+').collect();
+            for (part_idx, part) in parts.iter().enumerate() {
+                if part_idx > 0 {
+                    ui.label(egui::RichText::new("+").small().color(palette.muted_text));
+                }
+                let label = platform_key_label(part.trim());
+                egui::Frame::NONE
+                    .fill(palette.elevated_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.divider))
+                    .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                    .inner_margin(egui::Margin::symmetric(4, 4))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(label)
+                                    .monospace()
+                                    .small()
+                                    .strong()
+                                    .color(palette.primary_text),
+                            )
+                            .selectable(false),
+                        );
+                    });
+            }
+        }
+    });
+}
+
+fn show_keyboard_shortcuts_modal(ctx: &Context, state: &mut SessionState) {
+    let avail = ctx.available_rect();
+    let modal_w = (avail.width() - 48.0).clamp(360.0, 720.0);
+    let modal_h = (avail.height() - 48.0).clamp(280.0, 620.0);
+    let palette = ThemePalette::for_visuals(&ctx.style().visuals);
+    let window_frame = egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(16));
+
+    egui::Window::new("Keyboard Shortcuts Reference")
+        .id(egui::Id::new("shortcuts_help_modal"))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .frame(window_frame)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .fixed_size(egui::vec2(modal_w, modal_h))
+        .show(ctx, |ui| {
+            apply_unified_control_metrics(ui);
+            let content_w = (modal_w - 32.0).max(280.0);
+            ui.set_width(content_w);
+
+            // Pinned Header: Title + Close button (uses full content_w)
+            if show_modal_header(ui, "Keyboard Shortcuts Reference") {
+                state.shortcuts_help_open = false;
+            }
+
+            // Pinned Search Filter Row (spans exact same right edge as header)
+            ui.horizontal(|ui| {
+                let clear_w = if state.shortcuts_filter_query.is_empty() {
+                    0.0
+                } else {
+                    CONTROL_HEIGHT + 8.0
+                };
+                let input_w = (ui.available_width() - clear_w).max(120.0);
+                ui.add(styled_singleline_text_edit(
+                    &mut state.shortcuts_filter_query,
+                    input_w,
+                    Some("Filter shortcuts by key or action..."),
+                ));
+                if !state.shortcuts_filter_query.is_empty()
+                    && icon_button(
+                        ui,
+                        IconKind::Close,
+                        true,
+                        None,
+                        egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
+                        "Clear shortcut filter (Esc)",
+                    )
+                    .clicked()
+                {
+                    state.shortcuts_filter_query.clear();
+                }
+            });
+
+            ui.add_space(4.0);
+            ui.separator();
+
+            let needle = state.shortcuts_filter_query.trim().to_ascii_lowercase();
+            const KEY_COL_WIDTH: f32 = 220.0;
+            let desc_col_max_w = (content_w - KEY_COL_WIDTH - 28.0).max(120.0);
+
+            egui::ScrollArea::vertical()
+                .id_salt("shortcuts_help_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let mut any_match = false;
+                    for (sec_idx, section) in shortcut_sections().iter().enumerate() {
+                        let sec_matches = needle.is_empty()
+                            || section.title.to_ascii_lowercase().contains(&needle)
+                            || section.scope_badge.to_ascii_lowercase().contains(&needle);
+                        let filtered_entries: Vec<&ShortcutEntry> = section
+                            .entries
+                            .iter()
+                            .filter(|e| {
+                                sec_matches
+                                    || e.keys.to_ascii_lowercase().contains(&needle)
+                                    || e.description.to_ascii_lowercase().contains(&needle)
+                            })
+                            .collect();
+                        if filtered_entries.is_empty() {
+                            continue;
+                        }
+                        any_match = true;
+                        if sec_idx > 0 {
+                            ui.add_space(12.0);
+                        }
+
+                        // Section Header + Scope Badge
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(
+                                egui::RichText::new(section.title)
+                                    .size(14.0)
+                                    .color(palette.primary_text),
+                            );
+                            egui::Frame::NONE
+                                .fill(palette.accent.gamma_multiply(0.14))
+                                .stroke(egui::Stroke::new(
+                                    1.0_f32,
+                                    palette.accent.gamma_multiply(0.45),
+                                ))
+                                .corner_radius(egui::CornerRadius::same(CONTROL_CORNER_RADIUS))
+                                .inner_margin(egui::Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(section.scope_badge)
+                                                .small()
+                                                .color(palette.accent),
+                                        )
+                                        .selectable(false),
+                                    );
+                                });
+                        });
+                        ui.add_space(4.0);
+
+                        egui::Grid::new(format!("shortcuts_grid_{sec_idx}"))
+                            .num_columns(2)
+                            .spacing([12.0, 4.0])
+                            .min_col_width(KEY_COL_WIDTH)
+                            .max_col_width(desc_col_max_w.max(KEY_COL_WIDTH))
+                            .show(ui, |ui| {
+                                for entry in filtered_entries {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(KEY_COL_WIDTH, CONTROL_HEIGHT),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_max_width(KEY_COL_WIDTH);
+                                            render_key_combo_badges(ui, entry.keys, &palette);
+                                        },
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_max_width(desc_col_max_w);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(entry.description)
+                                                        .color(palette.primary_text),
+                                                )
+                                                .wrap(),
+                                            );
+                                        },
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    }
+
+                    if !any_match {
+                        ui.add_space(16.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new("No shortcuts match your filter.")
+                                    .color(palette.muted_text),
+                            );
+                        });
+                    }
+                });
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3784,5 +4143,52 @@ mod tests {
             app.render_frame(ctx);
         });
         assert!(!app.state.about_open);
+    }
+
+    #[test]
+    fn keyboard_shortcuts_modal_renders_responsively_and_filters_cleanly() {
+        let mut app = PipeWrenchApp::new();
+        app.state.shortcuts_help_open = true;
+        app.state.shortcuts_filter_query = "duplicate".to_string();
+
+        let ctx = egui::Context::default();
+        // Test at compact viewport size (e.g. small window / high UI zoom)
+        let small_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(640.0, 420.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(small_input, |ctx| {
+            app.render_frame(ctx);
+        });
+        assert!(app.state.shortcuts_help_open);
+
+        // Escape clears filter first, then second Escape closes the modal
+        let esc_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(640.0, 420.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(esc_input.clone(), |ctx| {
+            app.render_frame(ctx);
+        });
+        assert!(app.state.shortcuts_filter_query.is_empty());
+        assert!(app.state.shortcuts_help_open);
+
+        let _ = ctx.run(esc_input, |ctx| {
+            app.render_frame(ctx);
+        });
+        assert!(!app.state.shortcuts_help_open);
     }
 }

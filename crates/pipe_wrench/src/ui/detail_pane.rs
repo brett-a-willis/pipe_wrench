@@ -31,7 +31,7 @@ use crate::ui::icons::{
 use crate::ui::theme::{
     apply_unified_control_metrics, paint_left_accent_bar, render_pill_badge,
     segment_tag_pill_colors, toggle_pill_button, EditorPalette, ThemePalette,
-    CONTROL_CORNER_RADIUS, CONTROL_HEIGHT,
+    CONTROL_CORNER_RADIUS, CONTROL_HEIGHT, CONTROL_PADDING_X, CONTROL_PADDING_Y,
 };
 
 /// Resolve the 0-based segment index and optional canonical leaf [`FieldAddress`]
@@ -854,12 +854,6 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
     let active_seg = state.selected_segment;
     let editor_palette = EditorPalette::for_visuals(ui.visuals());
 
-    let can_revert = state.pending_inline_raw_edit.is_some()
-        || state
-            .record_cache
-            .as_ref()
-            .is_some_and(|c| c.raw_text != state.inline_raw_text);
-
     let line_break_tooltip = match source_term {
         SourceTerminator::Cr | SourceTerminator::Unknown => {
             "Insert segment line break using active terminator (CR / \\r)"
@@ -877,25 +871,12 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
     let narrow_header = raw_header_w < 380.0;
 
     let mut do_insert_line_break = false;
-    let mut do_revert = false;
     let mut do_toggle_controls = false;
 
     let render_context = |ui: &mut Ui, delim_job: LayoutJob| {
         ui.strong("Raw Message Editor");
         ui.separator();
-        Frame::NONE
-            .fill(theme_palette.elevated_bg)
-            .stroke(Stroke::new(1.0_f32, theme_palette.divider))
-            .corner_radius(CornerRadius::same(CONTROL_CORNER_RADIUS))
-            .inner_margin(Margin::symmetric(8, 4))
-            .show(ui, |ui| {
-                ui.set_min_height(CONTROL_HEIGHT - 8.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(RichText::new("Delimiters:").color(theme_palette.muted_text));
-                    ui.label(delim_job);
-                });
-            });
+        render_delimiters_pill(ui, delim_job, &theme_palette);
     };
 
     if narrow_header {
@@ -914,18 +895,6 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
             .clicked()
             {
                 do_insert_line_break = true;
-            }
-            if icon_button(
-                ui,
-                IconKind::Revert,
-                can_revert,
-                None,
-                egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
-                "Revert uncommitted raw editor changes",
-            )
-            .clicked()
-            {
-                do_revert = true;
             }
             ui.separator();
             if toggle_pill_button(ui, "¶", settings.show_control_chars, theme_palette.accent)
@@ -947,7 +916,7 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
 
                 // Right Group (Editing Actions | Display Toggle), laid out right-to-left inside
                 // the bounded header rect so it always stays docked to the visible right edge:
-                // visually left-to-right they read: [↵] [↺] | [¶]
+                // visually left-to-right they read: [↵] | [¶]
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
 
@@ -969,19 +938,6 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
 
                     if icon_button(
                         ui,
-                        IconKind::Revert,
-                        can_revert,
-                        None,
-                        egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
-                        "Revert uncommitted raw editor changes",
-                    )
-                    .clicked()
-                    {
-                        do_revert = true;
-                    }
-
-                    if icon_button(
-                        ui,
                         IconKind::InsertLineBreak,
                         true,
                         Some(theme_palette.accent_green),
@@ -1000,9 +956,6 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
     if do_insert_line_break {
         state.insert_eos_in_inline_raw();
         state.apply_live_inline_raw_edit(settings);
-    }
-    if do_revert {
-        state.revert_inline_raw_edit_with_settings(settings);
     }
     if do_toggle_controls {
         settings.show_control_chars = !settings.show_control_chars;
@@ -2304,6 +2257,51 @@ fn show_segment_accordion(
     }
 }
 
+fn render_delimiters_pill(
+    ui: &mut Ui,
+    delim_job: LayoutJob,
+    theme_palette: &ThemePalette,
+) -> egui::Response {
+    let border_w = 1.0_f32;
+    let inner_h = (CONTROL_HEIGHT - CONTROL_PADDING_Y * 2.0 - border_w * 2.0).max(0.0);
+    Frame::NONE
+        .fill(theme_palette.elevated_bg)
+        .stroke(Stroke::new(border_w, theme_palette.divider))
+        .corner_radius(CornerRadius::same(CONTROL_CORNER_RADIUS))
+        .inner_margin(Margin::symmetric(
+            CONTROL_PADDING_X as i8,
+            CONTROL_PADDING_Y as i8,
+        ))
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y = inner_h;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let prefix_galley = ui.painter().layout_no_wrap(
+                "Delimiters:".to_string(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                theme_palette.muted_text,
+            );
+            let delim_galley = ui.fonts(|f| f.layout_job(delim_job));
+            let spacing_x = 4.0_f32;
+            let total_w = prefix_galley.size().x + spacing_x + delim_galley.size().x;
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(total_w, inner_h), egui::Sense::hover());
+            let prefix_pos = egui::pos2(
+                rect.left(),
+                rect.center().y - prefix_galley.size().y * 0.5,
+            );
+            let delim_pos = egui::pos2(
+                rect.left() + prefix_galley.size().x + spacing_x,
+                rect.center().y - delim_galley.size().y * 0.5,
+            );
+            ui.painter()
+                .galley(prefix_pos, prefix_galley, theme_palette.muted_text);
+            ui.painter()
+                .galley(delim_pos, delim_galley, theme_palette.primary_text);
+            resp
+        })
+        .response
+}
+
 fn build_delimiters_pill_job(
     delims: Delimiters,
     font_id: FontId,
@@ -2395,6 +2393,47 @@ mod tests {
         assert_eq!(
             custom_job.sections[4].format.color,
             light_palette.delim_subcomponent
+        );
+    }
+
+    #[test]
+    fn delimiters_pill_matches_standard_control_height() {
+        let ctx = egui::Context::default();
+        let mut pill_h = 0.0_f32;
+        let mut btn_h = 0.0_f32;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            crate::ui::theme::apply_design_system(ctx, Some(true));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    apply_unified_control_metrics(ui);
+                    let theme_palette = ThemePalette::for_visuals(ui.visuals());
+                    let editor_palette = EditorPalette::for_visuals(ui.visuals());
+                    let delim_font = egui::TextStyle::Monospace.resolve(ui.style());
+                    let delim_job =
+                        build_delimiters_pill_job(Delimiters::STANDARD, delim_font, &editor_palette);
+                    pill_h = render_delimiters_pill(ui, delim_job, &theme_palette)
+                        .rect
+                        .height();
+                    btn_h = icon_button(
+                        ui,
+                        IconKind::Revert,
+                        true,
+                        None,
+                        egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT),
+                        "Revert",
+                    )
+                    .rect
+                    .height();
+                });
+            });
+        });
+        assert!(
+            (pill_h - CONTROL_HEIGHT).abs() < 0.01,
+            "expected Delimiters pill height {CONTROL_HEIGHT}, got {pill_h}"
+        );
+        assert!(
+            (pill_h - btn_h).abs() < 0.01,
+            "expected Delimiters pill height ({pill_h}) to match icon button height ({btn_h})"
         );
     }
 }

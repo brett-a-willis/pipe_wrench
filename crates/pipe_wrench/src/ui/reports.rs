@@ -14,7 +14,7 @@ use hl7_core::{
 
 use crate::config::{load_report_definition_file, save_report_definition_in, AppSettings};
 use crate::state::SessionState;
-use crate::ui::icons::{icon_button, IconKind};
+use crate::ui::icons::{icon_button, show_modal_header, IconKind};
 use crate::ui::theme::{add_action_button_job, ThemePalette};
 
 /// Dialog state for "Sort Records by Field..." (`SORT-2`).
@@ -290,11 +290,15 @@ fn show_sort_records_window(ctx: &Context, state: &mut SessionState, settings: &
     let mut submit = false;
 
     Window::new("Sort Records by Field")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .default_width(380.0)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, "Sort Records by Field") {
+                close = true;
+            }
             ui.horizontal(|ui| {
                 ui.label("Field Address (e.g. MSH-7, PID-5-1):");
                 ui.text_edit_singleline(&mut dlg.address_input);
@@ -360,11 +364,15 @@ fn show_report_builder_window(ctx: &Context, state: &mut SessionState, settings:
     let mut load_def_clicked = false;
 
     Window::new("Reports")
-        .open(&mut open)
+        .title_bar(false)
+        .collapsible(false)
         .resizable(true)
         .default_width(880.0)
         .default_height(560.0)
         .show(ctx, |ui| {
+            if show_modal_header(ui, "Reports") {
+                open = false;
+            }
             // Top bar: report definition name + Save/Load Definition + Row grain
             ui.horizontal(|ui| {
                 ui.label("Report Name:");
@@ -771,10 +779,14 @@ fn show_multi_column_sort_window(ctx: &Context, rw: &mut ReportWindowState) {
     let mut apply = false;
 
     Window::new("Multi-Column Sort (up to 3 keys)")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            if show_modal_header(ui, "Multi-Column Sort (up to 3 keys)") {
+                close = true;
+            }
             show_sort_key_row(ui, "Primary Key:", &mut dlg.key1, &col_names);
             ui.checkbox(&mut dlg.use_key2, "Enable 2nd Key");
             if dlg.use_key2 {

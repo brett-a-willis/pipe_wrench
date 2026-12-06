@@ -27,7 +27,8 @@ use crate::config::{
 };
 use crate::strings;
 use crate::ui::icons::{
-    icon_labeled_button, icon_toggle_labeled_button, paint_icon, IconKind, ICON_SIZE_INLINE,
+    icon_labeled_button, icon_toggle_labeled_button, paint_icon, show_modal_header, IconKind,
+    ICON_SIZE_INLINE,
 };
 use crate::ui::theme::{
     ack_code_pill_colors, apply_unified_control_metrics, render_pill_badge,
@@ -224,6 +225,8 @@ pub struct NetworkPanelState {
     runtime: Option<Arc<tokio::runtime::Runtime>>,
     /// Whether the integrated docked TCP/IP panel is open in the main window (`D-26`).
     pub docked_open: bool,
+    /// Whether the TCP/IP panel is detached into an independent floating viewport.
+    pub undocked: bool,
     /// Active tab in the docked TCP/IP panel (`D-26`).
     pub active_tab: TcpIpDockTab,
     // --- Sender (NET-20..NET-34) ---
@@ -233,13 +236,13 @@ pub struct NetworkPanelState {
     pub sender_profile: SenderProfile,
     /// Digits-only UI buffer for target port (`1..=65535`).
     pub sender_port_input: String,
-    /// Numeric UI buffer for connect timeout in seconds (`> 0`).
+    /// Numeric UI buffer for connect timeout in milliseconds (`> 0`).
     pub sender_connect_timeout_input: String,
-    /// Numeric UI buffer for delay after connect in seconds (`>= 0`).
+    /// Numeric UI buffer for delay after connect in milliseconds (`>= 0`).
     pub sender_delay_connect_input: String,
-    /// Numeric UI buffer for delay between records in seconds (`>= 0`).
+    /// Numeric UI buffer for delay between records in milliseconds (`>= 0`).
     pub sender_delay_between_input: String,
-    /// Numeric UI buffer for ACK max wait in seconds (`> 0`).
+    /// Numeric UI buffer for ACK max wait in milliseconds (`> 0`).
     pub sender_ack_wait_input: String,
     /// Digits-only UI buffer for max retry attempts (`1..=100`).
     pub sender_max_tries_input: String,
@@ -333,6 +336,15 @@ impl Default for NetworkPanelState {
     }
 }
 
+/// Result of polling background MLLP sender and listener event channels (`G-5`, `NET-13`).
+#[derive(Debug, Default)]
+pub struct NetworkPollResult {
+    /// Newly received HL7 records from the MLLP listener.
+    pub received: Vec<Record>,
+    /// 0-based document indices of records just sent by the MLLP sender.
+    pub sent_record_indices: Vec<usize>,
+}
+
 impl NetworkPanelState {
     /// Construct a new network panel manager with a dedicated background Tokio runtime (`G-5`).
     pub fn new() -> Self {
@@ -354,17 +366,20 @@ impl NetworkPanelState {
         Self {
             runtime,
             docked_open: false,
+            undocked: false,
             active_tab: TcpIpDockTab::ClientSender,
             sender_open: false,
             sender_port_input: sender_profile.port.to_string(),
-            sender_connect_timeout_input: format_clean_f64(sender_profile.connect_timeout_seconds),
+            sender_connect_timeout_input: format_clean_f64(
+                sender_profile.connect_timeout_seconds * 1000.0,
+            ),
             sender_delay_connect_input: format_clean_f64(
-                sender_profile.delay_after_connect_seconds,
+                sender_profile.delay_after_connect_seconds * 1000.0,
             ),
             sender_delay_between_input: format_clean_f64(
-                sender_profile.delay_between_records_seconds,
+                sender_profile.delay_between_records_seconds * 1000.0,
             ),
-            sender_ack_wait_input: format_clean_f64(sender_profile.ack_wait_seconds),
+            sender_ack_wait_input: format_clean_f64(sender_profile.ack_wait_seconds * 1000.0),
             sender_max_tries_input: sender_profile.max_tries.to_string(),
             range_start_input: "1".to_string(),
             range_end_input: "1".to_string(),
@@ -474,12 +489,13 @@ impl NetworkPanelState {
     pub fn sync_sender_inputs_from_profile(&mut self) {
         self.sender_port_input = self.sender_profile.port.to_string();
         self.sender_connect_timeout_input =
-            format_clean_f64(self.sender_profile.connect_timeout_seconds);
+            format_clean_f64(self.sender_profile.connect_timeout_seconds * 1000.0);
         self.sender_delay_connect_input =
-            format_clean_f64(self.sender_profile.delay_after_connect_seconds);
+            format_clean_f64(self.sender_profile.delay_after_connect_seconds * 1000.0);
         self.sender_delay_between_input =
-            format_clean_f64(self.sender_profile.delay_between_records_seconds);
-        self.sender_ack_wait_input = format_clean_f64(self.sender_profile.ack_wait_seconds);
+            format_clean_f64(self.sender_profile.delay_between_records_seconds * 1000.0);
+        self.sender_ack_wait_input =
+            format_clean_f64(self.sender_profile.ack_wait_seconds * 1000.0);
         self.sender_max_tries_input = self.sender_profile.max_tries.to_string();
         self.sender_envelope_ui = EnvelopeInputState::from_envelope(self.sender_profile.envelope);
     }
@@ -502,21 +518,22 @@ impl NetworkPanelState {
         if parse_valid_port(&self.sender_port_input).is_none() {
             v.port = Some("Port must be a number between 1 and 65535.".to_string());
         }
-        if parse_bounded_f64(&self.sender_connect_timeout_input, 0.001, 300.0).is_none() {
+        if parse_bounded_f64(&self.sender_connect_timeout_input, 0.001, 300_000.0).is_none() {
             v.connect_timeout =
-                Some("Connect timeout must be greater than 0 (up to 300s).".to_string());
+                Some("Connect timeout must be greater than 0 ms (up to 300000 ms).".to_string());
         }
-        if parse_bounded_f64(&self.sender_delay_connect_input, 0.0, 3600.0).is_none() {
+        if parse_bounded_f64(&self.sender_delay_connect_input, 0.0, 3_600_000.0).is_none() {
             v.delay_after_connect =
-                Some("Delay after connect must be between 0 and 3600s.".to_string());
+                Some("Delay after connect must be between 0 and 3600000 ms.".to_string());
         }
-        if parse_bounded_f64(&self.sender_delay_between_input, 0.0, 3600.0).is_none() {
+        if parse_bounded_f64(&self.sender_delay_between_input, 0.0, 3_600_000.0).is_none() {
             v.delay_between_records =
-                Some("Delay between records must be between 0 and 3600s.".to_string());
+                Some("Delay between records must be between 0 and 3600000 ms.".to_string());
         }
         if self.sender_profile.wait_for_ack {
-            if parse_bounded_f64(&self.sender_ack_wait_input, 0.001, 600.0).is_none() {
-                v.ack_wait = Some("ACK max wait must be greater than 0 (up to 600s).".to_string());
+            if parse_bounded_f64(&self.sender_ack_wait_input, 0.001, 600_000.0).is_none() {
+                v.ack_wait =
+                    Some("ACK max wait must be greater than 0 ms (up to 600000 ms).".to_string());
             }
             if parse_bounded_u32(&self.sender_max_tries_input, 1, 100).is_none() {
                 v.max_tries = Some("Max tries must be an integer between 1 and 100.".to_string());
@@ -726,6 +743,13 @@ impl NetworkPanelState {
     /// Poll sender and listener event channels without blocking (`G-5`), returning any newly
     /// received HL7 [`Record`]s so the session appends them with source `"TCP/IP Listener"` (`NET-13`).
     pub fn poll_events(&mut self) -> Vec<Record> {
+        self.poll_network_events().received
+    }
+
+    /// Poll sender and listener event channels without blocking (`G-5`), returning both newly
+    /// received [`Record`]s (`TCP Rx`) and sent record indices (`TCP Tx`).
+    pub fn poll_network_events(&mut self) -> NetworkPollResult {
+        let mut sent_record_indices = Vec::new();
         let mut sender_events = Vec::new();
         if let Some(ref mut rx) = self.sender_ev_rx {
             while let Ok(ev) = rx.try_recv() {
@@ -839,6 +863,7 @@ impl NetworkPanelState {
                     );
                 }
                 SenderEvent::History(h) => {
+                    sent_record_indices.push(h.record_index);
                     self.push_send_history_entry(h);
                 }
                 SenderEvent::StatusMessage(msg) => {
@@ -942,7 +967,10 @@ impl NetworkPanelState {
             }
         }
 
-        received_records
+        NetworkPollResult {
+            received: received_records,
+            sent_record_indices,
+        }
     }
 
     /// Export the send history log as RFC 4180 CSV text (`NET-33`).
@@ -970,6 +998,9 @@ impl NetworkPanelState {
     /// Toggle the docked TCP/IP section open or closed (`D-26`).
     pub fn toggle_dock(&mut self) {
         self.docked_open = !self.docked_open;
+        if !self.docked_open {
+            self.undocked = false;
+        }
         self.sender_open = self.docked_open;
         self.listener_open = self.docked_open;
     }
@@ -991,108 +1022,211 @@ pub fn show_docked_tcpip_panel(
     doc_records: &[Record],
     selected_records: &BTreeSet<usize>,
 ) {
+    show_tcpip_panel_contents(ui, ctx, net, doc_records, selected_records, false);
+}
+
+/// Render the undocked TCP/IP panel inside an independent floating OS viewport.
+pub fn show_undocked_tcpip_window(
+    ctx: &Context,
+    net: &mut NetworkPanelState,
+    doc_records: &[Record],
+    selected_records: &BTreeSet<usize>,
+) {
+    if !net.docked_open || !net.undocked {
+        return;
+    }
+
+    let vp_id = egui::ViewportId::from_hash_of("undocked_tcpip_window");
+    let builder = egui::ViewportBuilder::default()
+        .with_title("TCP/IP (MLLP & TLS 1.2/1.3) — pipe_wrench")
+        .with_inner_size([960.0, 420.0])
+        .with_min_inner_size([640.0, 280.0]);
+
+    ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, class| {
+        if vp_ctx.input(|i| i.viewport().close_requested()) {
+            net.undocked = false;
+            net.docked_open = true;
+            return;
+        }
+
+        egui::CentralPanel::default().show(vp_ctx, |ui| {
+            show_tcpip_panel_contents(ui, vp_ctx, net, doc_records, selected_records, true);
+        });
+
+        if (!net.undocked || !net.docked_open) && class != egui::ViewportClass::Embedded {
+            vp_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    });
+}
+
+fn show_tcpip_panel_contents(
+    ui: &mut Ui,
+    ctx: &Context,
+    net: &mut NetworkPanelState,
+    doc_records: &[Record],
+    selected_records: &BTreeSet<usize>,
+    is_floating: bool,
+) {
     let palette = ThemePalette::for_visuals(ui.visuals());
     ui.scope(|ui| {
         apply_unified_control_metrics(ui);
 
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(RichText::new("TCP/IP (MLLP & TLS 1.2/1.3)").size(15.0));
-            ui.separator();
+        let total_w = ui.available_width();
+        let right_actions_w = 168.0_f32;
+        let left_max_w = (total_w - right_actions_w).max(120.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(total_w, CONTROL_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(left_max_w, CONTROL_HEIGHT),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        egui::ScrollArea::horizontal()
+                            .id_salt(if is_floating {
+                                "tcpip_tabs_scroll_floating"
+                            } else {
+                                "tcpip_tabs_scroll_docked"
+                            })
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.strong(RichText::new("TCP/IP (MLLP & TLS 1.2/1.3)").size(15.0));
+                                    ui.separator();
 
-            if icon_toggle_labeled_button(
-                ui,
-                IconKind::Send,
-                "Client Sender",
-                net.active_tab == TcpIpDockTab::ClientSender,
-                true,
-                palette.accent,
-            )
-            .on_hover_text("Configure and send HL7 messages outbound over MLLP or TLS 1.2/1.3")
-            .clicked()
-            {
-                net.active_tab = TcpIpDockTab::ClientSender;
-            }
+                                    if icon_toggle_labeled_button(
+                                        ui,
+                                        IconKind::Send,
+                                        "Client Sender",
+                                        net.active_tab == TcpIpDockTab::ClientSender,
+                                        true,
+                                        palette.accent,
+                                    )
+                                    .on_hover_text(
+                                        "Configure and send HL7 messages outbound over MLLP or TLS 1.2/1.3",
+                                    )
+                                    .clicked()
+                                    {
+                                        net.active_tab = TcpIpDockTab::ClientSender;
+                                    }
 
-            let listener_label = if net.listener_running {
-                "Server Listener (Listening)"
-            } else {
-                "Server Listener"
-            };
-            let listener_accent = if net.listener_running {
-                palette.accent_green
-            } else {
-                palette.accent
-            };
-            if icon_toggle_labeled_button(
-                ui,
-                IconKind::Listen,
-                listener_label,
-                net.active_tab == TcpIpDockTab::ServerListener,
-                true,
-                listener_accent,
-            )
-            .on_hover_text(
-                "Run a multi-connection inbound MLLP / TLS server to receive HL7 messages and send ACKs",
-            )
-            .clicked()
-            {
-                net.active_tab = TcpIpDockTab::ServerListener;
-            }
+                                    let listener_label = if net.listener_running {
+                                        "Server Listener (Listening)"
+                                    } else {
+                                        "Server Listener"
+                                    };
+                                    let listener_accent = if net.listener_running {
+                                        palette.accent_green
+                                    } else {
+                                        palette.accent
+                                    };
+                                    if icon_toggle_labeled_button(
+                                        ui,
+                                        IconKind::Listen,
+                                        listener_label,
+                                        net.active_tab == TcpIpDockTab::ServerListener,
+                                        true,
+                                        listener_accent,
+                                    )
+                                    .on_hover_text(
+                                        "Run a multi-connection inbound MLLP / TLS server to receive HL7 messages and send ACKs",
+                                    )
+                                    .clicked()
+                                    {
+                                        net.active_tab = TcpIpDockTab::ServerListener;
+                                    }
 
-            let conn_label = format!("Connections ({})", net.connections.len());
-            if icon_toggle_labeled_button(
-                ui,
-                IconKind::Network,
-                &conn_label,
-                net.active_tab == TcpIpDockTab::Connections,
-                true,
-                palette.accent,
-            )
-            .on_hover_text("Inspect active and historical peer connections to the MLLP listener")
-            .clicked()
-            {
-                net.active_tab = TcpIpDockTab::Connections;
-            }
+                                    let conn_label = format!("Connections ({})", net.connections.len());
+                                    if icon_toggle_labeled_button(
+                                        ui,
+                                        IconKind::Network,
+                                        &conn_label,
+                                        net.active_tab == TcpIpDockTab::Connections,
+                                        true,
+                                        palette.accent,
+                                    )
+                                    .on_hover_text(
+                                        "Inspect active and historical peer connections to the MLLP listener",
+                                    )
+                                    .clicked()
+                                    {
+                                        net.active_tab = TcpIpDockTab::Connections;
+                                    }
 
-            let ack_label = format!("ACK Log ({})", net.ack_log.len());
-            if icon_toggle_labeled_button(
-                ui,
-                IconKind::Log,
-                &ack_label,
-                net.active_tab == TcpIpDockTab::AckLog,
-                true,
-                palette.accent,
-            )
-            .on_hover_text(
-                "View received ACK, NAK, and malformed MLLP packets and export send history CSV",
-            )
-            .clicked()
-            {
-                net.active_tab = TcpIpDockTab::AckLog;
-            }
+                                    let ack_label = format!("ACK Log ({})", net.ack_log.len());
+                                    if icon_toggle_labeled_button(
+                                        ui,
+                                        IconKind::Log,
+                                        &ack_label,
+                                        net.active_tab == TcpIpDockTab::AckLog,
+                                        true,
+                                        palette.accent,
+                                    )
+                                    .on_hover_text(
+                                        "View received ACK, NAK, and malformed MLLP packets and export send history CSV",
+                                    )
+                                    .clicked()
+                                    {
+                                        net.active_tab = TcpIpDockTab::AckLog;
+                                    }
+                                });
+                            });
+                    },
+                );
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_labeled_button(ui, IconKind::Close, "Close", true, None)
-                    .on_hover_text("Close the docked TCP/IP panel")
-                    .clicked()
-                {
-                    net.docked_open = false;
-                    net.sender_open = false;
-                    net.listener_open = false;
-                }
-            });
-        });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_labeled_button(ui, IconKind::Close, "Close", true, None)
+                        .on_hover_text("Close the TCP/IP panel")
+                        .clicked()
+                    {
+                        net.docked_open = false;
+                        net.undocked = false;
+                        net.sender_open = false;
+                        net.listener_open = false;
+                    }
+                    if is_floating {
+                        if icon_labeled_button(ui, IconKind::Redock, "Redock", true, None)
+                            .on_hover_text("Dock TCP/IP panel back into the main window")
+                            .clicked()
+                        {
+                            net.undocked = false;
+                            net.docked_open = true;
+                        }
+                    } else if icon_labeled_button(ui, IconKind::Undock, "Undock", true, None)
+                        .on_hover_text("Detach TCP/IP panel into an independent floating window")
+                        .clicked()
+                    {
+                        net.undocked = true;
+                    }
+                });
+            },
+        );
         ui.separator();
+
+        match net.active_tab {
+            TcpIpDockTab::ClientSender => {
+                show_sender_execution_bar(ui, ctx, net, doc_records, selected_records);
+                ui.separator();
+            }
+            TcpIpDockTab::ServerListener => {
+                show_listener_execution_bar(ui, ctx, net);
+                ui.separator();
+            }
+            TcpIpDockTab::Connections | TcpIpDockTab::AckLog => {}
+        }
 
         ScrollArea::vertical()
             .id_salt("docked_tcpip_body_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| match net.active_tab {
                 TcpIpDockTab::ClientSender => {
-                    show_sender_tab_ui(ui, ctx, net, doc_records, selected_records);
+                    show_sender_tab_ui(ui, net);
                 }
                 TcpIpDockTab::ServerListener => {
-                    show_listener_tab_ui(ui, ctx, net);
+                    show_listener_tab_ui(ui, net);
                 }
                 TcpIpDockTab::Connections => {
                     show_connections_tab_ui(ui, net);
@@ -1179,17 +1313,164 @@ fn show_envelope_controls(ui: &mut Ui, id_salt: &str, env_ui: &mut EnvelopeInput
     });
 }
 
-fn show_sender_tab_ui(
+fn show_sender_execution_bar(
     ui: &mut Ui,
     ctx: &Context,
     net: &mut NetworkPanelState,
     doc_records: &[Record],
     selected_records: &BTreeSet<usize>,
 ) {
+    let palette = ThemePalette::for_visuals(ui.visuals());
     let mut start_clicked = false;
     let mut pause_clicked = false;
     let mut resume_clicked = false;
     let mut stop_clicked = false;
+
+    let is_idle = net.sender_state == SenderState::Idle;
+    let is_paused = net.sender_state == SenderState::Paused;
+    let sender_valid = net.validate_sender_inputs();
+    let can_start_send = is_idle && sender_valid.is_valid();
+    ui.horizontal_wrapped(|ui| {
+        let mut send_btn = icon_labeled_button(
+            ui,
+            IconKind::Play,
+            "Start Send",
+            can_start_send,
+            Some(palette.accent_green),
+        )
+        .on_hover_text("Connect and transmit the configured HL7 message scope over MLLP");
+        if let Some(err) = sender_valid.first_error() {
+            send_btn = send_btn.on_disabled_hover_text(err);
+        } else if !is_idle {
+            send_btn = send_btn.on_disabled_hover_text("A send batch is already in progress");
+        }
+        if send_btn.clicked() {
+            start_clicked = true;
+        }
+        if is_paused {
+            if icon_labeled_button(ui, IconKind::Play, "Resume", true, Some(palette.accent))
+                .on_hover_text("Resume sending the paused HL7 batch")
+                .clicked()
+            {
+                resume_clicked = true;
+            }
+        } else if icon_labeled_button(ui, IconKind::Pause, "Pause", !is_idle, Some(palette.accent))
+            .on_hover_text("Pause the send batch after the current in-flight message completes")
+            .on_disabled_hover_text("Start sending before pausing")
+            .clicked()
+        {
+            pause_clicked = true;
+        }
+        if icon_labeled_button(
+            ui,
+            IconKind::Stop,
+            "Stop",
+            !is_idle,
+            Some(palette.accent_red),
+        )
+        .on_hover_text("Stop transmission immediately and close the outbound MLLP connection")
+        .on_disabled_hover_text("No active send batch to stop")
+        .clicked()
+        {
+            stop_clicked = true;
+        }
+        ui.separator();
+        ui.label(format!(
+            "State: {:?} | Record {} of {} | Attempt: {} | Resets: {} | Last: {}",
+            net.sender_state,
+            net.progress_current,
+            net.progress_total,
+            net.progress_attempts,
+            net.progress_resets,
+            net.last_result
+        ))
+        .on_hover_text(
+            "Live outbound sender state, batch progress, retry attempts, and connection resets",
+        );
+    });
+    if let Some(err) = sender_valid.first_error() {
+        ui.colored_label(palette.accent_red, format!("Validation: {err}"));
+    }
+    if let Some(ref msg) = net.sender_status_or_error {
+        ui.colored_label(palette.warning, msg);
+    }
+
+    if start_clicked {
+        if let Err(e) = net.start_sender(doc_records, selected_records, Some(ctx.clone())) {
+            net.sender_status_or_error = Some(e);
+        }
+    }
+    if pause_clicked {
+        net.pause_sender();
+    }
+    if resume_clicked {
+        net.resume_sender();
+    }
+    if stop_clicked {
+        net.stop_sender();
+    }
+}
+
+fn show_listener_execution_bar(ui: &mut Ui, ctx: &Context, net: &mut NetworkPanelState) {
+    let palette = ThemePalette::for_visuals(ui.visuals());
+    let mut start_clicked = false;
+    let mut stop_clicked = false;
+    let listener_valid = net.validate_listener_inputs();
+    ui.horizontal_wrapped(|ui| {
+        if !net.listener_running {
+            let mut start_btn = icon_labeled_button(
+                ui,
+                IconKind::Listen,
+                "Start Listening",
+                listener_valid.is_valid(),
+                Some(palette.accent_green),
+            )
+            .on_hover_text(
+                "Bind the local TCP/TLS listener socket and begin accepting inbound MLLP connections",
+            );
+            if let Some(err) = listener_valid.first_error() {
+                start_btn = start_btn.on_disabled_hover_text(err);
+            }
+            if start_btn.clicked() {
+                start_clicked = true;
+            }
+        } else if icon_labeled_button(
+            ui,
+            IconKind::Stop,
+            "Stop Listening",
+            true,
+            Some(palette.accent_red),
+        )
+        .on_hover_text("Stop accepting new connections and disconnect all active inbound clients")
+        .clicked()
+        {
+            stop_clicked = true;
+        }
+        ui.separator();
+        ui.label(format!(
+            "Total Records Received: {}",
+            net.total_received_count
+        ))
+        .on_hover_text("Cumulative HL7 messages received across all inbound listener connections");
+    });
+    if let Some(err) = listener_valid.first_error() {
+        ui.colored_label(palette.accent_red, format!("Validation: {err}"));
+    }
+    if let Some(ref msg) = net.listener_status_or_error {
+        ui.colored_label(palette.warning, msg);
+    }
+
+    if start_clicked {
+        if let Err(e) = net.request_start_listener(false, Some(ctx.clone())) {
+            net.listener_status_or_error = Some(e);
+        }
+    }
+    if stop_clicked {
+        net.stop_listener();
+    }
+}
+
+fn show_sender_tab_ui(ui: &mut Ui, net: &mut NetworkPanelState) {
     let mut save_prof = false;
     let mut load_prof = false;
 
@@ -1255,21 +1536,22 @@ fn show_sender_tab_ui(
                 net.sender_profile.port = p;
             }
         }
-        ui.label("Connect Timeout (s):");
+        ui.label("Connect Timeout (ms):");
         if validated_text_edit(
             ui,
             &mut net.sender_connect_timeout_input,
-            60.0,
-            Some("10"),
+            72.0,
+            Some("10000"),
             NumericFilter::UnsignedDecimal,
             validation.connect_timeout.as_deref(),
-            "Maximum seconds to wait for the TCP/TLS connection handshake before failing (> 0, up to 300s)",
+            "Maximum milliseconds to wait for the TCP/TLS connection handshake before failing (> 0, up to 300000 ms)",
             &palette,
         )
         .changed()
         {
-            if let Some(val) = parse_bounded_f64(&net.sender_connect_timeout_input, 0.001, 300.0) {
-                net.sender_profile.connect_timeout_seconds = val;
+            if let Some(val) = parse_bounded_f64(&net.sender_connect_timeout_input, 0.001, 300_000.0)
+            {
+                net.sender_profile.connect_timeout_seconds = val / 1000.0;
             }
         }
     });
@@ -1277,38 +1559,40 @@ fn show_sender_tab_ui(
     show_envelope_controls(ui, "sender_env", &mut net.sender_envelope_ui);
 
     ui.horizontal_wrapped(|ui| {
-        ui.label("Delay after connect (s):");
+        ui.label("Delay after connect (ms):");
         if validated_text_edit(
             ui,
             &mut net.sender_delay_connect_input,
-            60.0,
+            72.0,
             Some("0"),
             NumericFilter::UnsignedDecimal,
             validation.delay_after_connect.as_deref(),
-            "Optional pause in seconds after connecting before transmitting the first HL7 message (0–3600s)",
+            "Optional pause in milliseconds after connecting before transmitting the first HL7 message (0–3600000 ms)",
             &palette,
         )
         .changed()
         {
-            if let Some(val) = parse_bounded_f64(&net.sender_delay_connect_input, 0.0, 3600.0) {
-                net.sender_profile.delay_after_connect_seconds = val;
+            if let Some(val) = parse_bounded_f64(&net.sender_delay_connect_input, 0.0, 3_600_000.0)
+            {
+                net.sender_profile.delay_after_connect_seconds = val / 1000.0;
             }
         }
-        ui.label("Delay between records (s):");
+        ui.label("Delay between records (ms):");
         if validated_text_edit(
             ui,
             &mut net.sender_delay_between_input,
-            60.0,
-            Some("0"),
+            72.0,
+            Some("50"),
             NumericFilter::UnsignedDecimal,
             validation.delay_between_records.as_deref(),
-            "Optional throttle delay in seconds between consecutive messages in the batch (0–3600s)",
+            "Optional throttle delay in milliseconds between consecutive messages in the batch (default 50 ms, 0 for unthrottled bursts)",
             &palette,
         )
         .changed()
         {
-            if let Some(val) = parse_bounded_f64(&net.sender_delay_between_input, 0.0, 3600.0) {
-                net.sender_profile.delay_between_records_seconds = val;
+            if let Some(val) = parse_bounded_f64(&net.sender_delay_between_input, 0.0, 3_600_000.0)
+            {
+                net.sender_profile.delay_between_records_seconds = val / 1000.0;
             }
         }
     });
@@ -1407,21 +1691,21 @@ fn show_sender_tab_ui(
             .on_hover_text(
                 "Honor HL7 Enhanced Mode rules: skip waiting for an ACK when outgoing MSH-15/16 is NE instead of timing out",
             );
-            ui.label("Max Wait (s):");
+            ui.label("Max Wait (ms):");
             if validated_text_edit(
                 ui,
                 &mut net.sender_ack_wait_input,
-                60.0,
-                Some("30"),
+                72.0,
+                Some("10000"),
                 NumericFilter::UnsignedDecimal,
                 validation.ack_wait.as_deref(),
-                "Maximum seconds to wait for an ACK/NAK response before treating the send as timed out (> 0, up to 600s)",
+                "Maximum milliseconds to wait for an ACK/NAK response before treating the send as timed out (> 0, up to 600000 ms)",
                 &palette,
             )
             .changed()
             {
-                if let Some(val) = parse_bounded_f64(&net.sender_ack_wait_input, 0.001, 600.0) {
-                    net.sender_profile.ack_wait_seconds = val;
+                if let Some(val) = parse_bounded_f64(&net.sender_ack_wait_input, 0.001, 600_000.0) {
+                    net.sender_profile.ack_wait_seconds = val / 1000.0;
                 }
             }
         }
@@ -1671,92 +1955,6 @@ fn show_sender_tab_ui(
         "Expand to configure outbound TLS 1.2/1.3 encryption, custom CA verification, and client certificates (mTLS)",
     );
 
-    ui.separator();
-
-    // Controls & Progress Readout (NET-22)
-    let is_idle = net.sender_state == SenderState::Idle;
-    let is_paused = net.sender_state == SenderState::Paused;
-    let sender_valid = net.validate_sender_inputs();
-    let can_start_send = is_idle && sender_valid.is_valid();
-    ui.horizontal_wrapped(|ui| {
-        let mut send_btn = icon_labeled_button(
-            ui,
-            IconKind::Play,
-            "Start Send",
-            can_start_send,
-            Some(palette.accent_green),
-        )
-        .on_hover_text("Connect and transmit the configured HL7 message scope over MLLP");
-        if let Some(err) = sender_valid.first_error() {
-            send_btn = send_btn.on_disabled_hover_text(err);
-        } else if !is_idle {
-            send_btn = send_btn.on_disabled_hover_text("A send batch is already in progress");
-        }
-        if send_btn.clicked() {
-            start_clicked = true;
-        }
-        if is_paused {
-            if icon_labeled_button(ui, IconKind::Play, "Resume", true, Some(palette.accent))
-                .on_hover_text("Resume sending the paused HL7 batch")
-                .clicked()
-            {
-                resume_clicked = true;
-            }
-        } else if icon_labeled_button(ui, IconKind::Pause, "Pause", !is_idle, Some(palette.accent))
-            .on_hover_text("Pause the send batch after the current in-flight message completes")
-            .on_disabled_hover_text("Start sending before pausing")
-            .clicked()
-        {
-            pause_clicked = true;
-        }
-        if icon_labeled_button(
-            ui,
-            IconKind::Stop,
-            "Stop",
-            !is_idle,
-            Some(palette.accent_red),
-        )
-        .on_hover_text("Stop transmission immediately and close the outbound MLLP connection")
-        .on_disabled_hover_text("No active send batch to stop")
-        .clicked()
-        {
-            stop_clicked = true;
-        }
-        ui.separator();
-        ui.label(format!(
-            "State: {:?} | Record {} of {} | Attempt: {} | Resets: {} | Last: {}",
-            net.sender_state,
-            net.progress_current,
-            net.progress_total,
-            net.progress_attempts,
-            net.progress_resets,
-            net.last_result
-        ))
-        .on_hover_text(
-            "Live outbound sender state, batch progress, retry attempts, and connection resets",
-        );
-    });
-    if let Some(err) = sender_valid.first_error() {
-        ui.colored_label(palette.accent_red, format!("Validation: {err}"));
-    }
-    if let Some(ref msg) = net.sender_status_or_error {
-        ui.colored_label(palette.warning, msg);
-    }
-
-    if start_clicked {
-        if let Err(e) = net.start_sender(doc_records, selected_records, Some(ctx.clone())) {
-            net.sender_status_or_error = Some(e);
-        }
-    }
-    if pause_clicked {
-        net.pause_sender();
-    }
-    if resume_clicked {
-        net.resume_sender();
-    }
-    if stop_clicked {
-        net.stop_sender();
-    }
     if save_prof {
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(format!("{}.toml", net.sender_profile.name))
@@ -1790,9 +1988,7 @@ fn show_sender_tab_ui(
     }
 }
 
-fn show_listener_tab_ui(ui: &mut Ui, ctx: &Context, net: &mut NetworkPanelState) {
-    let mut start_clicked = false;
-    let mut stop_clicked = false;
+fn show_listener_tab_ui(ui: &mut Ui, net: &mut NetworkPanelState) {
     let mut save_prof = false;
     let mut load_prof = false;
 
@@ -2029,61 +2225,6 @@ fn show_listener_tab_ui(ui: &mut Ui, ctx: &Context, net: &mut NetworkPanelState)
         "Expand to configure inbound TLS 1.2/1.3 server certificates and optional client CA verification (mTLS)",
     );
 
-    ui.separator();
-
-    // Start / Stop Controls (NET-11)
-    let listener_valid = net.validate_listener_inputs();
-    ui.horizontal_wrapped(|ui| {
-        if !net.listener_running {
-            let mut start_btn = icon_labeled_button(
-                ui,
-                IconKind::Listen,
-                "Start Listening",
-                listener_valid.is_valid(),
-                Some(palette.accent_green),
-            )
-            .on_hover_text(
-                "Bind the local TCP/TLS listener socket and begin accepting inbound MLLP connections",
-            );
-            if let Some(err) = listener_valid.first_error() {
-                start_btn = start_btn.on_disabled_hover_text(err);
-            }
-            if start_btn.clicked() {
-                start_clicked = true;
-            }
-        } else if icon_labeled_button(
-            ui,
-            IconKind::Stop,
-            "Stop Listening",
-            true,
-            Some(palette.accent_red),
-        )
-        .on_hover_text("Stop accepting new connections and disconnect all active inbound clients")
-        .clicked()
-        {
-            stop_clicked = true;
-        }
-        ui.label(format!(
-            "Total Records Received: {}",
-            net.total_received_count
-        ))
-        .on_hover_text("Cumulative HL7 messages received across all inbound listener connections");
-    });
-    if let Some(err) = listener_valid.first_error() {
-        ui.colored_label(palette.accent_red, format!("Validation: {err}"));
-    }
-    if let Some(ref msg) = net.listener_status_or_error {
-        ui.colored_label(palette.warning, msg);
-    }
-
-    if start_clicked {
-        if let Err(e) = net.request_start_listener(false, Some(ctx.clone())) {
-            net.listener_status_or_error = Some(e);
-        }
-    }
-    if stop_clicked {
-        net.stop_listener();
-    }
     if save_prof {
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(format!("{}.toml", net.listener_profile.name))
@@ -2350,11 +2491,15 @@ fn show_non_loopback_confirm_window(ctx: &Context, net: &mut NetworkPanelState) 
     let mut cancel = false;
 
     Window::new("Confirm Non-Loopback Listener Bind")
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             apply_unified_control_metrics(ui);
+            if show_modal_header(ui, "Confirm Non-Loopback Listener Bind") {
+                cancel = true;
+            }
             let palette = ThemePalette::for_visuals(ui.visuals());
             ui.label(strings::WARN_NON_LOOPBACK_BIND);
             ui.label(format!(
@@ -2401,11 +2546,15 @@ fn show_modal_ack_alert_window(ctx: &Context, net: &mut NetworkPanelState) {
     };
     let mut close = false;
     Window::new(&entry.heading)
+        .title_bar(false)
         .collapsible(false)
         .resizable(true)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             apply_unified_control_metrics(ui);
+            if show_modal_header(ui, &entry.heading) {
+                close = true;
+            }
             let palette = ThemePalette::for_visuals(ui.visuals());
             ui.label(format!(
                 "Record #{} (Control ID: {})",
@@ -2600,4 +2749,52 @@ fn extract_msa1_code(payload_text: &str) -> Option<&str> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tcpip_timings_default_to_milliseconds_and_50ms_record_delay() {
+        let mut net = NetworkPanelState::default();
+        assert_eq!(net.sender_connect_timeout_input, "10000");
+        assert_eq!(net.sender_delay_connect_input, "0");
+        assert_eq!(net.sender_delay_between_input, "50");
+        assert_eq!(net.sender_ack_wait_input, "10000");
+        assert!((net.sender_profile.delay_between_records_seconds - 0.05).abs() < 1e-6);
+        assert!(net.validate_sender_inputs().is_valid());
+
+        // Loading a profile in seconds syncs to millisecond UI buffers
+        net.sender_profile.connect_timeout_seconds = 2.5;
+        net.sender_profile.delay_after_connect_seconds = 0.25;
+        net.sender_profile.delay_between_records_seconds = 0.0;
+        net.sender_profile.ack_wait_seconds = 15.0;
+        net.sync_sender_inputs_from_profile();
+        assert_eq!(net.sender_connect_timeout_input, "2500");
+        assert_eq!(net.sender_delay_connect_input, "250");
+        assert_eq!(net.sender_delay_between_input, "0");
+        assert_eq!(net.sender_ack_wait_input, "15000");
+    }
+
+    #[test]
+    fn undock_and_redock_preserve_state_and_reset_on_close() {
+        let mut net = NetworkPanelState::default();
+        net.open_dock_tab(TcpIpDockTab::ServerListener);
+        assert!(net.docked_open);
+        assert!(!net.undocked);
+
+        net.undocked = true;
+        assert!(net.docked_open && net.undocked);
+
+        // Redock
+        net.undocked = false;
+        assert!(net.docked_open && !net.undocked);
+
+        // Closing via toggle_dock clears undocked
+        net.undocked = true;
+        net.toggle_dock();
+        assert!(!net.docked_open);
+        assert!(!net.undocked);
+    }
 }

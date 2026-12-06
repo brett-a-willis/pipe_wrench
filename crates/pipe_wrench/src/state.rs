@@ -442,6 +442,65 @@ struct InlineFieldEditBaseline {
 }
 
 /// Complete GUI session state.
+/// Kind of list mutation for the `Messages` pane visual change cue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessagesChangeKind {
+    /// File(s) loaded/appended.
+    Loaded,
+    /// TCP/IP message(s) received (`TCP Rx`).
+    TcpRx,
+    /// TCP/IP message(s) sent (`TCP Tx`).
+    TcpTx,
+    /// Message list sorted.
+    Sorted,
+    /// Loaded messages scrubbed for PHI.
+    Scrubbed,
+    /// Message(s) pasted from clipboard or inserted.
+    Pasted,
+    /// Message(s) deleted/pruned.
+    Deleted,
+}
+
+impl MessagesChangeKind {
+    /// Compact badge label shown in the `Messages` pane header.
+    pub fn badge_label(self) -> &'static str {
+        match self {
+            Self::Loaded => "Loaded",
+            Self::TcpRx => "TCP Rx",
+            Self::TcpTx => "TCP Tx",
+            Self::Sorted => "Sorted",
+            Self::Scrubbed => "Scrubbed",
+            Self::Pasted => "Pasted",
+            Self::Deleted => "Deleted",
+        }
+    }
+}
+
+/// Target rows/elements for the ~500ms highlight flash in the `Messages` pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MessagesFlashTarget {
+    /// Tint all visible rows (used for Load, Sort, Scrub).
+    AllVisibleRows,
+    /// Tint a specific range of newly inserted/received document indices `[start..end)`.
+    RowRange(std::ops::Range<usize>),
+    /// Tint specific document indices (e.g. `TCP Tx` sent rows).
+    RowIndices(Vec<usize>),
+    /// Pulse the container border and the newly active row (used for Delete).
+    ContainerAndActiveRow,
+}
+
+/// Transient visual feedback state for mutations to the `Messages` list.
+#[derive(Debug, Clone)]
+pub struct MessagesChangeCue {
+    /// Action kind displayed in the transient header badge.
+    pub kind: MessagesChangeKind,
+    /// Target rows/elements to highlight during the ~500ms flash.
+    pub target: MessagesFlashTarget,
+    /// Timestamp when the cue was triggered.
+    pub triggered_at: std::time::Instant,
+}
+
+/// Complete mutable session state for `pipe_wrench` (`§5.1`, `NFR-1`).
 pub struct SessionState {
     /// Active in-memory document (G-4).
     pub doc: Document,
@@ -551,6 +610,8 @@ pub struct SessionState {
     pub preferences_error: Option<String>,
     /// Whether the Keyboard Shortcuts reference modal is open (`NFR-6`).
     pub shortcuts_help_open: bool,
+    /// Search filter query inside the Keyboard Shortcuts reference modal.
+    pub shortcuts_filter_query: String,
     /// Whether the About `pipe_wrench` modal dialog is open.
     pub about_open: bool,
     /// Headless Directory Scan window state (`SCAN-1..SCAN-15`).
@@ -571,6 +632,14 @@ pub struct SessionState {
     pub selection_anchor_record: Option<usize>,
     /// One-shot flag telling the `Records` table to scroll to the active `selected_record` row (`D-26`).
     pub scroll_to_record: bool,
+    /// Transient visual change cue for the `Messages` pane (highlight flash + header badge).
+    pub messages_change_cue: Option<MessagesChangeCue>,
+    /// Per-row highlight flash timestamps so rapid TCP bursts fade each row independently (~500ms).
+    pub row_flash_timestamps: std::collections::BTreeMap<usize, std::time::Instant>,
+    /// Whether smart "follow tail" auto-scroll is currently engaged for incoming TCP traffic.
+    pub follow_tail_active: bool,
+    /// One-shot flag requesting the `Messages` table to scroll to the newest row at the bottom.
+    pub scroll_to_tail: bool,
     /// Whether the inline `Rec # / Total` numeric jump box is active in the `Records` pane (`D-26`).
     pub record_jump_active: bool,
     /// One-shot flag to focus the `Rec # / Total` inline numeric jump input (`D-26`).
@@ -720,6 +789,7 @@ impl SessionState {
             new_filter_pattern_input: String::new(),
             preferences_error: None,
             shortcuts_help_open: false,
+            shortcuts_filter_query: String::new(),
             about_open: false,
             scan_window: DirectoryScanWindowState::default(),
             detail_view_mode: DetailViewMode::Split,
@@ -730,6 +800,10 @@ impl SessionState {
             expanded_segments: BTreeSet::new(),
             selection_anchor_record: None,
             scroll_to_record: false,
+            messages_change_cue: None,
+            row_flash_timestamps: std::collections::BTreeMap::new(),
+            follow_tail_active: true,
+            scroll_to_tail: false,
             record_jump_active: false,
             focus_record_jump_input: false,
             record_jump_input: String::new(),
@@ -773,6 +847,36 @@ impl SessionState {
             new_record_counter: 1,
             dirty_override: false,
         }
+    }
+
+    /// Trigger a consistent, non-intrusive visual change cue in the `Messages` pane
+    /// (brief highlight flash + transient header badge, debounced on rapid updates).
+    pub fn trigger_messages_change_cue(
+        &mut self,
+        kind: MessagesChangeKind,
+        target: MessagesFlashTarget,
+    ) {
+        let now = std::time::Instant::now();
+        match &target {
+            MessagesFlashTarget::RowRange(range) => {
+                for idx in range.clone() {
+                    self.row_flash_timestamps.insert(idx, now);
+                }
+            }
+            MessagesFlashTarget::RowIndices(indices) => {
+                for &idx in indices {
+                    self.row_flash_timestamps.insert(idx, now);
+                }
+            }
+            MessagesFlashTarget::AllVisibleRows | MessagesFlashTarget::ContainerAndActiveRow => {
+                self.row_flash_timestamps.clear();
+            }
+        }
+        self.messages_change_cue = Some(MessagesChangeCue {
+            kind,
+            target,
+            triggered_at: now,
+        });
     }
 
     /// Returns `true` when the session has unsaved modifications (undoable edits, live inline edits,
@@ -921,6 +1025,12 @@ impl SessionState {
         } else {
             format!("Loaded {count} message(s).")
         };
+        if count > 0 {
+            self.trigger_messages_change_cue(
+                MessagesChangeKind::Loaded,
+                MessagesFlashTarget::AllVisibleRows,
+            );
+        }
         Ok(count)
     }
 
@@ -942,6 +1052,12 @@ impl SessionState {
             settings,
         );
         self.status_message = format!("Appended {count} message(s) ({} total).", self.doc.len());
+        if count > 0 {
+            self.trigger_messages_change_cue(
+                MessagesChangeKind::Loaded,
+                MessagesFlashTarget::AllVisibleRows,
+            );
+        }
         Ok(count)
     }
 
@@ -965,10 +1081,12 @@ impl SessionState {
             let _ = self.flush_pending_inline_raw_edit(settings);
         }
         if shift_range {
+            let max_idx = self.doc.len().saturating_sub(1);
             let anchor = self
                 .selection_anchor_record
                 .or(self.selected_record)
-                .unwrap_or(index);
+                .unwrap_or(index)
+                .min(max_idx);
             let lo = anchor.min(index);
             let hi = anchor.max(index);
             self.selected_records.clear();
@@ -1011,6 +1129,52 @@ impl SessionState {
         self.field_selection_anchor = None;
         self.sync_record_page_to_selected(settings);
         self.rebuild_selected_record_cache(settings);
+    }
+
+    /// Select all visible records in the `Messages` pane (respecting active filter results).
+    pub fn select_all_visible_records(&mut self, settings: &AppSettings) {
+        let visible: Vec<usize> = match &self.filtered_record_indices {
+            Some(v) => v.clone(),
+            None => (0..self.doc.len()).collect(),
+        };
+        if visible.is_empty() {
+            return;
+        }
+        self.selected_records = visible.iter().copied().collect();
+        if self
+            .selected_record
+            .is_none_or(|r| !self.selected_records.contains(&r))
+        {
+            let first = visible[0];
+            self.selected_record = Some(first);
+            self.selection_anchor_record = Some(first);
+            self.rebuild_selected_record_cache(settings);
+        } else if self.selection_anchor_record.is_none() {
+            self.selection_anchor_record = self.selected_record;
+        }
+    }
+
+    /// Clear multi-selection back to the single active row, or clear single selection when no filter is active.
+    pub fn clear_or_collapse_selection(&mut self) {
+        if self.selected_records.len() > 1 {
+            let active = self
+                .selected_record
+                .or_else(|| self.selected_records.first().copied());
+            self.selected_records.clear();
+            if let Some(idx) = active {
+                self.selected_records.insert(idx);
+                self.selected_record = Some(idx);
+                self.selection_anchor_record = Some(idx);
+            }
+        } else if self.selected_records.len() == 1 && self.filtered_record_indices.is_none() {
+            self.selected_records.clear();
+            self.selected_record = None;
+            self.selection_anchor_record = None;
+            self.selected_segment = None;
+            self.selected_field_row = None;
+            self.record_cache = None;
+            self.inline_raw_text.clear();
+        }
     }
 
     /// Select a segment in the active record, expanding it in the accordion and scrolling to its first field (§5.1).
@@ -1904,6 +2068,10 @@ impl SessionState {
                             )
                         };
                         tracing::info!(count, file_count, "Appended HL7 messages");
+                        self.trigger_messages_change_cue(
+                            MessagesChangeKind::Loaded,
+                            MessagesFlashTarget::AllVisibleRows,
+                        );
                     } else {
                         let count = records.len();
                         let file_count = paths.len();
@@ -1923,6 +2091,10 @@ impl SessionState {
                             format!("Loaded {count} message(s).")
                         };
                         tracing::info!(count, file_count, "Loaded HL7 messages");
+                        self.trigger_messages_change_cue(
+                            MessagesChangeKind::Loaded,
+                            MessagesFlashTarget::AllVisibleRows,
+                        );
                     }
                 }
                 LoaderMessage::Failed(err) => {
@@ -1960,11 +2132,21 @@ impl SessionState {
                 }
                 let count = out.records.len();
                 if append {
+                    let start = self.doc.len();
                     self.append_records(out.records, DataSource::Clipboard, settings);
+                    let end = self.doc.len();
                     self.status_message = format!("Appended {count} record(s) from clipboard.");
+                    self.trigger_messages_change_cue(
+                        MessagesChangeKind::Pasted,
+                        MessagesFlashTarget::RowRange(start..end),
+                    );
                 } else {
                     self.set_records(out.records, DataSource::Clipboard, settings);
                     self.status_message = format!("Pasted {count} record(s) from clipboard.");
+                    self.trigger_messages_change_cue(
+                        MessagesChangeKind::Pasted,
+                        MessagesFlashTarget::RowRange(0..count),
+                    );
                 }
             }
             Err(e) => {
@@ -2094,6 +2276,10 @@ impl SessionState {
         self.selection_anchor_record = Some(insert_idx);
         self.scroll_to_record = true;
         self.status_message = format!("Pasted {count} message(s) from clipboard.");
+        self.trigger_messages_change_cue(
+            MessagesChangeKind::Pasted,
+            MessagesFlashTarget::RowRange(insert_idx..insert_idx + count),
+        );
         Ok(count)
     }
 
@@ -2135,7 +2321,55 @@ impl SessionState {
         self.selection_anchor_record = Some(insert_idx);
         self.scroll_to_record = true;
         self.status_message = format!("Inserted new message #{}.", insert_idx + 1);
+        self.trigger_messages_change_cue(
+            MessagesChangeKind::Pasted,
+            MessagesFlashTarget::RowRange(insert_idx..insert_idx + 1),
+        );
         Ok(insert_idx)
+    }
+
+    /// Duplicate the currently selected message(s) directly below the selection (`Ctrl+D` / `Cmd+D`).
+    pub fn duplicate_selected_records(
+        &mut self,
+        settings: &AppSettings,
+    ) -> Result<usize, EditError> {
+        let _ = self.flush_pending_inline_raw_edit(settings);
+        let indices: Vec<usize> = self
+            .selected_records
+            .iter()
+            .copied()
+            .filter(|&i| i < self.doc.len())
+            .collect();
+        if indices.is_empty() {
+            return Ok(0);
+        }
+        let dup_records: Vec<Record> = indices
+            .iter()
+            .map(|&i| self.doc.records[i].clone())
+            .collect();
+        let count = dup_records.len();
+        let insert_idx = indices
+            .last()
+            .copied()
+            .map_or(self.doc.len(), |last| (last + 1).min(self.doc.len()));
+
+        let cmd = Box::new(InsertRecordsCmd::new(
+            insert_idx,
+            dup_records,
+            format!("Duplicate {count} Message(s)"),
+        ));
+        self.execute_command(cmd, settings)?;
+        self.record_sources.resize(self.doc.len(), None);
+        self.selected_records = (insert_idx..insert_idx + count).collect();
+        self.selected_record = Some(insert_idx);
+        self.selection_anchor_record = Some(insert_idx);
+        self.scroll_to_record = true;
+        self.status_message = format!("Duplicated {count} message(s).");
+        self.trigger_messages_change_cue(
+            MessagesChangeKind::Pasted,
+            MessagesFlashTarget::RowRange(insert_idx..insert_idx + count),
+        );
+        Ok(count)
     }
 
     /// Return `true` when selected record(s) can be moved up (`↑`) by one position (`D-29`).
@@ -2437,6 +2671,10 @@ impl SessionState {
             .map_err(|e| e.to_string())?;
         self.status_message = format!(
             "Scrubbed PHI in {modified} message(s) (seed: {used_seed}). Press Ctrl+Z to undo."
+        );
+        self.trigger_messages_change_cue(
+            MessagesChangeKind::Scrubbed,
+            MessagesFlashTarget::AllVisibleRows,
         );
         Ok((modified, used_seed))
     }
@@ -3153,6 +3391,10 @@ impl SessionState {
         let kept = self.doc.len();
         self.status_message =
             format!("Kept {kept} filtered message(s) (removed {dropped} unmatched from memory).");
+        self.trigger_messages_change_cue(
+            MessagesChangeKind::Deleted,
+            MessagesFlashTarget::ContainerAndActiveRow,
+        );
         Ok(dropped)
     }
 
@@ -4353,7 +4595,11 @@ impl SessionState {
             _ => (0, vis_len),
         };
         let slice = match &self.filtered_record_indices {
-            Some(list) => list[start..end].to_vec(),
+            Some(list) => {
+                let s = start.min(list.len());
+                let e = end.min(list.len()).max(s);
+                list[s..e].to_vec()
+            }
             None => (start..end).collect(),
         };
         (slice, start)
@@ -5418,7 +5664,12 @@ impl SessionState {
             Ok(())
         } else {
             let cmd = Box::new(DeleteRecordsCmd::selected(indices));
-            self.execute_command(cmd, settings).map(|_| ())
+            self.execute_command(cmd, settings)?;
+            self.trigger_messages_change_cue(
+                MessagesChangeKind::Deleted,
+                MessagesFlashTarget::ContainerAndActiveRow,
+            );
+            Ok(())
         }
     }
 
@@ -5433,6 +5684,10 @@ impl SessionState {
         let cmd = Box::new(SortRecordsCmd::by_msh7(direction));
         let out = self.execute_command(cmd, settings)?;
         self.is_sorted = true;
+        self.trigger_messages_change_cue(
+            MessagesChangeKind::Sorted,
+            MessagesFlashTarget::AllVisibleRows,
+        );
         Ok(out)
     }
 
@@ -5447,6 +5702,10 @@ impl SessionState {
         let cmd = Box::new(SortRecordsCmd::by_address(address, key_type, direction));
         let out = self.execute_command(cmd, settings)?;
         self.is_sorted = true;
+        self.trigger_messages_change_cue(
+            MessagesChangeKind::Sorted,
+            MessagesFlashTarget::AllVisibleRows,
+        );
         Ok(out)
     }
 
@@ -5476,15 +5735,31 @@ impl SessionState {
     }
 
     /// Poll background MLLP sender and listener tasks, appending any newly received records
-    /// with source label `"TCP/IP Listener"` (`NET-13`, `G-5`).
+    /// with source label `"TCP/IP Listener"` (`NET-13`, `G-5`), triggering per-row TCP Rx/Tx cues,
+    /// and engaging smart follow-tail auto-scroll when the user is at/near the bottom.
     pub fn poll_network(&mut self, settings: &AppSettings) {
-        let incoming = self.network.poll_events();
-        if !incoming.is_empty() {
+        let poll = self.network.poll_network_events();
+        if !poll.received.is_empty() {
+            let start = self.doc.len();
             let auto_scroll = self.network.auto_scroll_received;
-            self.append_records(incoming, DataSource::TcpIp, settings);
-            if auto_scroll && !self.doc.is_empty() {
-                self.select_record(self.doc.len() - 1, false, settings);
+            self.append_records(poll.received, DataSource::TcpIp, settings);
+            let end = self.doc.len();
+            if self.follow_tail_active {
+                self.scroll_to_tail = true;
+                if auto_scroll && !self.doc.is_empty() {
+                    self.select_record(self.doc.len() - 1, false, settings);
+                }
             }
+            self.trigger_messages_change_cue(
+                MessagesChangeKind::TcpRx,
+                MessagesFlashTarget::RowRange(start..end),
+            );
+        }
+        if !poll.sent_record_indices.is_empty() {
+            self.trigger_messages_change_cue(
+                MessagesChangeKind::TcpTx,
+                MessagesFlashTarget::RowIndices(poll.sent_record_indices),
+            );
         }
     }
 }
