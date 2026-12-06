@@ -899,7 +899,7 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
             ui.separator();
             if toggle_pill_button(ui, "¶", settings.show_control_chars, theme_palette.accent)
                 .on_hover_text(
-                    "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, →)",
+                    "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, ->)",
                 )
                 .clicked()
             {
@@ -927,7 +927,7 @@ fn show_raw_editor(ui: &mut Ui, state: &mut SessionState, settings: &mut AppSett
                         theme_palette.accent,
                     )
                     .on_hover_text(
-                        "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, →)",
+                        "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, ->)",
                     )
                     .clicked()
                     {

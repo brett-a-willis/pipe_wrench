@@ -861,7 +861,7 @@ impl PipeWrenchApp {
                         "Show Line Endings & Control Characters (¶)",
                     )
                     .on_hover_text(
-                        "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, →)",
+                        "Show Line Endings & Control Characters ([CR], [LF], [VT], [FS], ·, ->)",
                     )
                     .changed()
                 {
