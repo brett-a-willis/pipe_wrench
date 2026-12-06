@@ -1119,8 +1119,10 @@ mod tests {
         use hl7_core::SortDirection;
 
         let mut state = SessionState::new();
-        let mut settings = AppSettings::default();
-        settings.prompt_before_deleting = false;
+        let settings = AppSettings {
+            prompt_before_deleting: false,
+            ..Default::default()
+        };
         assert!(
             state.messages_change_cue.is_none(),
             "empty app launch must not trigger change cue"
@@ -1224,8 +1226,10 @@ mod tests {
     #[test]
     fn messages_pane_keyboard_shortcuts_work_and_respect_text_input_focus() {
         let mut state = SessionState::new();
-        let mut settings = AppSettings::default();
-        settings.prompt_before_deleting = false;
+        let settings = AppSettings {
+            prompt_before_deleting: false,
+            ..Default::default()
+        };
 
         let raw = concat!(
             "MSH|^~\\&|EHR|HOSP|LAB|LAB|20261123101500||ADT^A01|K001|P|2.5.1\r",
