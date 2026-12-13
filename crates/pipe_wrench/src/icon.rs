@@ -36,8 +36,24 @@ fn escape_desktop_exec_arg(path: &std::path::Path) -> String {
         || raw.chars().any(|c| {
             matches!(
                 c,
-                ' ' | '\t' | '\n' | '"' | '\'' | '\\' | '>' | '<' | '~' | '|' | '&' | ';' | '$'
-                    | '*' | '?' | '#' | '(' | ')' | '`'
+                ' ' | '\t'
+                    | '\n'
+                    | '"'
+                    | '\''
+                    | '\\'
+                    | '>'
+                    | '<'
+                    | '~'
+                    | '|'
+                    | '&'
+                    | ';'
+                    | '$'
+                    | '*'
+                    | '?'
+                    | '#'
+                    | '('
+                    | ')'
+                    | '`'
             )
         });
     if !needs_quoting {
@@ -62,7 +78,10 @@ fn ensure_linux_desktop_entry_in(
     app_id: &str,
 ) -> anyhow::Result<()> {
     let icon_path = data_dir
-        .join("icons/hicolor/256x256/apps")
+        .join("icons")
+        .join("hicolor")
+        .join("256x256")
+        .join("apps")
         .join(format!("{app_id}.png"));
     if !icon_path.exists() {
         if let Some(parent) = icon_path.parent() {
@@ -126,8 +145,14 @@ mod tests {
         let exe1 = std::path::Path::new("/opt/pipe wrench/pipe_wrench");
         ensure_linux_desktop_entry_in(dir.path(), exe1, "pipe_wrench").expect("initial write");
 
-        let icon_path = dir.path().join("icons/hicolor/256x256/apps/pipe_wrench.png");
-        let desktop_path = dir.path().join("applications/pipe_wrench.desktop");
+        let icon_path = dir
+            .path()
+            .join("icons")
+            .join("hicolor")
+            .join("256x256")
+            .join("apps")
+            .join("pipe_wrench.png");
+        let desktop_path = dir.path().join("applications").join("pipe_wrench.desktop");
         assert!(icon_path.exists());
         let icon_bytes = std::fs::read(&icon_path).expect("read icon");
         assert_eq!(&icon_bytes[..8], b"\x89PNG\r\n\x1a\n");

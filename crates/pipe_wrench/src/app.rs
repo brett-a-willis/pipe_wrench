@@ -3649,7 +3649,10 @@ fn read_clipboard_text(ctx: &Context) -> Result<String, &'static str> {
 fn read_linux_clipboard_cli_fallback() -> Option<String> {
     let candidates: &[(&str, &[&str])] = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         &[
-            ("wl-paste", &["--no-newline", "--type", "text/plain;charset=utf-8"]),
+            (
+                "wl-paste",
+                &["--no-newline", "--type", "text/plain;charset=utf-8"],
+            ),
             ("wl-paste", &["--no-newline"]),
             ("xclip", &["-o", "-selection", "clipboard"]),
             ("xsel", &["-ob"]),
