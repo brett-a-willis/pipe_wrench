@@ -56,6 +56,26 @@ where
     })
 }
 
+/// Whether to prefer `winit`'s X11/XWayland backend on Linux.
+///
+/// `winit 0.30` only implements OS drag-and-drop (`DroppedFile` / `HoveredFile`) on X11,
+/// not on Wayland. Using X11/XWayland when `DISPLAY` is available enables drag-and-drop,
+/// clipboard, and window icons across KDE, GNOME, Ubuntu, Fedora, Arch, etc., while still
+/// falling back to native Wayland when `DISPLAY` is unset or `PIPE_WRENCH_WAYLAND=1` is set.
+#[cfg(target_os = "linux")]
+fn should_prefer_x11_on_linux() -> bool {
+    let force_wayland = std::env::var("PIPE_WRENCH_WAYLAND")
+        .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
+        .unwrap_or(false)
+        || std::env::var("WINIT_UNIX_BACKEND")
+            .map(|v| v.eq_ignore_ascii_case("wayland"))
+            .unwrap_or(false);
+    if force_wayland {
+        return false;
+    }
+    std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+}
+
 /// Launch the native `eframe` desktop window.
 pub fn run_native() -> anyhow::Result<()> {
     let _ = tracing_subscriber::fmt()
@@ -64,18 +84,36 @@ pub fn run_native() -> anyhow::Result<()> {
     tracing::info!("Starting pipe_wrench GUI");
 
     let screenshot_cfg = parse_screenshot_args(std::env::args().skip(1));
+    #[cfg(target_os = "linux")]
+    if screenshot_cfg.is_none() {
+        icon::ensure_linux_desktop_entry(strings::APP_TITLE);
+    }
     let initial_size = if screenshot_cfg.is_some() {
         [1440.0, 900.0]
     } else {
         [1280.0, 800.0]
     };
 
+    #[cfg(target_os = "linux")]
+    let event_loop_builder: Option<eframe::EventLoopBuilderHook> = if should_prefer_x11_on_linux() {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        Some(Box::new(|builder| {
+            builder.with_x11();
+        }))
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let event_loop_builder: Option<eframe::EventLoopBuilderHook> = None;
+
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_app_id(strings::APP_TITLE)
             .with_inner_size(initial_size)
             .with_min_inner_size([800.0, 500.0])
             .with_icon(std::sync::Arc::new(generate_app_icon(64)))
             .with_title(strings::APP_TITLE),
+        event_loop_builder,
         ..Default::default()
     };
     eframe::run_native(

@@ -3244,7 +3244,7 @@ impl PipeWrenchApp {
         self.state.poll_network(&self.settings);
         self.handle_global_shortcuts(ctx);
 
-        // OS Drag-and-Drop of one or more HL7 files (D-28).
+        // OS Drag-and-Drop of one or more HL7 files (D-28): append when messages are already loaded.
         let dropped_paths: Vec<std::path::PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -3253,20 +3253,16 @@ impl PipeWrenchApp {
                 .collect()
         });
         if !dropped_paths.is_empty() {
-            if self.state.has_unsaved_changes() {
-                self.state.pending_unsaved_action =
-                    Some(PendingUnsavedAction::OpenFiles(dropped_paths));
-            } else {
-                self.state.request_open_files_with_guardrail(
-                    dropped_paths,
-                    RecoveryMode::Strict,
-                    None,
-                    false,
-                    &self.settings,
-                    ctx.clone(),
-                    None,
-                );
-            }
+            let append = !self.state.doc.is_empty();
+            self.state.request_open_files_with_guardrail(
+                dropped_paths,
+                RecoveryMode::Strict,
+                None,
+                append,
+                &self.settings,
+                ctx.clone(),
+                None,
+            );
         }
 
         // Update native window title (FO-3, FS-8).
@@ -3635,10 +3631,48 @@ fn read_clipboard_text(ctx: &Context) -> Result<String, &'static str> {
     if let Some(ev_text) = read_paste_event_text(ctx) {
         return Ok(ev_text);
     }
-    match arboard::Clipboard::new().and_then(|mut cb| cb.get_text()) {
-        Ok(s) if !s.is_empty() => Ok(s),
-        _ => Err("ContentNotAvailable"),
+    if let Ok(s) = arboard::Clipboard::new().and_then(|mut cb| cb.get_text()) {
+        if !s.is_empty() {
+            return Ok(s);
+        }
     }
+    #[cfg(target_os = "linux")]
+    if let Some(s) = read_linux_clipboard_cli_fallback() {
+        return Ok(s);
+    }
+    Err("ContentNotAvailable")
+}
+
+/// Fallback clipboard reader on Linux for compositors where `arboard` cannot read the
+/// Wayland/X11 clipboard directly (e.g. pure Wayland sessions without `wlr-data-control`).
+#[cfg(target_os = "linux")]
+fn read_linux_clipboard_cli_fallback() -> Option<String> {
+    let candidates: &[(&str, &[&str])] = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        &[
+            ("wl-paste", &["--no-newline", "--type", "text/plain;charset=utf-8"]),
+            ("wl-paste", &["--no-newline"]),
+            ("xclip", &["-o", "-selection", "clipboard"]),
+            ("xsel", &["-ob"]),
+        ]
+    } else {
+        &[
+            ("xclip", &["-o", "-selection", "clipboard"]),
+            ("xsel", &["-ob"]),
+        ]
+    };
+
+    for (cmd, args) in candidates {
+        if let Ok(output) = std::process::Command::new(cmd).args(*args).output() {
+            if output.status.success() && !output.stdout.is_empty() {
+                if let Ok(text) = String::from_utf8(output.stdout) {
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 fn open_in_external_editor_or_os(
