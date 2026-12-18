@@ -912,9 +912,7 @@ fn text_matches_with_whole(
                 haystack.eq_ignore_ascii_case(pattern)
             }
         } else {
-            find_literal_spans(haystack, pattern, case_sensitive, true)
-                .next()
-                .is_some()
+            has_literal_whole_word_match(haystack, pattern, case_sensitive)
         }
     } else if case_sensitive {
         haystack.contains(pattern)
@@ -925,6 +923,45 @@ fn text_matches_with_whole(
 
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+fn has_literal_whole_word_match(haystack: &str, needle: &str, case_sensitive: bool) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+
+    let (hay_cmp, ned_cmp);
+    let (h_str, n_str) = if case_sensitive {
+        (haystack, needle)
+    } else {
+        hay_cmp = haystack.to_ascii_lowercase();
+        ned_cmp = needle.to_ascii_lowercase();
+        (hay_cmp.as_str(), ned_cmp.as_str())
+    };
+
+    let mut pos = 0usize;
+    while pos <= h_str.len().saturating_sub(n_str.len()) {
+        if let Some(rel) = h_str[pos..].find(n_str) {
+            let start = pos + rel;
+            let end = start + n_str.len();
+            let prev_ok = haystack[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !is_word_char(c));
+            let next_ok = haystack[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !is_word_char(c));
+            if prev_ok && next_ok {
+                return true;
+            }
+            let step = h_str[start..].chars().next().map_or(1, char::len_utf8);
+            pos = start + step;
+        } else {
+            break;
+        }
+    }
+    false
 }
 
 fn find_literal_spans<'a>(

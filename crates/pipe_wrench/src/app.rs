@@ -73,7 +73,17 @@ impl PipeWrenchApp {
         let settings = AppSettings::load_default();
         let mut state = SessionState::new();
         if let Some(ref user_dict) = settings.user_dictionary_path {
-            let _ = state.dictionary.merge_file(user_dict);
+            if let Err(err) = state.dictionary.merge_file(user_dict) {
+                tracing::warn!(
+                    path = %user_dict.display(),
+                    error = %err,
+                    "Failed to load user Z-segment dictionary"
+                );
+                state.status_message = format!(
+                    "Failed to load user dictionary '{}': {err}",
+                    user_dict.display()
+                );
+            }
         }
         Self {
             settings,

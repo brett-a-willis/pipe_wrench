@@ -37,7 +37,7 @@ pub struct PendingInlineRawEdit {
 
 use hl7_core::{
     clear_segment_field, current_hl7_timestamp, detect_and_decode_attachment, diff_hl7_message_set,
-    diff_hl7_messages, estimate_file_set_metrics, find_search_matches_with_options,
+    diff_hl7_messages_with_dictionary, estimate_file_set_metrics, find_search_matches_with_options,
     format_byte_size, list_zip_entries, load_file, load_file_with_limit, load_from_bytes,
     load_zip_entries_with_limit, replace_in_record, replace_in_single_field, save_records_atomic,
     save_selected_records_atomic, summarize_matches_by_field, AttachmentSummary,
@@ -674,6 +674,8 @@ pub struct SessionState {
     pub filter_error: Option<String>,
     /// Non-destructively filtered 0-based document record indices (`None` when no filter is active) (`D-26`).
     pub filtered_record_indices: Option<Vec<usize>>,
+    /// Cached compiled filter rules corresponding to `filtered_record_indices`.
+    cached_compiled_filter: Option<(FilterCombineMode, Vec<RecordFilter>)>,
     /// Whether the Find & Replace panel (`Ctrl+F` / `Ctrl+H`) is visible (`D-26`, `D-27`).
     pub search_bar_open: bool,
     /// Active tab (`Find` or `Replace`) in the Find & Replace panel (`D-27`).
@@ -821,6 +823,7 @@ impl SessionState {
             filter_invert_match: false,
             filter_error: None,
             filtered_record_indices: None,
+            cached_compiled_filter: None,
             search_bar_open: false,
             find_replace_tab: FindReplaceTab::Find,
             find_replace_scope: FindReplaceScope::AllRecords,
@@ -3012,7 +3015,7 @@ impl SessionState {
         {
             let (right_label, right_raw) = self.format_record_for_compare(idx);
             let options = DiffOptions::default();
-            let diff = diff_hl7_messages("", &right_raw, options);
+            let diff = diff_hl7_messages_with_dictionary("", &right_raw, options, &self.dictionary);
             let multi_diff = diff_hl7_message_set("", &[(&right_label, &right_raw)], options);
             let active_diff_cursor = (diff.total_diff_rows > 0).then_some(0);
             self.compare_modal = Some(CompareMessagesModalState {
@@ -3039,7 +3042,7 @@ impl SessionState {
             });
         } else {
             let options = DiffOptions::default();
-            let diff = diff_hl7_messages("", "", options);
+            let diff = diff_hl7_messages_with_dictionary("", "", options, &self.dictionary);
             let multi_diff = diff_hl7_message_set("", &[], options);
             self.compare_modal = Some(CompareMessagesModalState {
                 left_label: "Baseline".to_string(),
@@ -3067,7 +3070,8 @@ impl SessionState {
         let (left_label, left_raw) = self.format_record_for_compare(left_idx);
         let (right_label, right_raw) = self.format_record_for_compare(right_idx);
         let options = DiffOptions::default();
-        let diff = diff_hl7_messages(&left_raw, &right_raw, options);
+        let diff =
+            diff_hl7_messages_with_dictionary(&left_raw, &right_raw, options, &self.dictionary);
         let multi_diff = diff_hl7_message_set(&left_raw, &[(&right_label, &right_raw)], options);
         let active_diff_cursor = (diff.total_diff_rows > 0).then_some(0);
         let baseline_draft = normalize_hl7_for_multiline(&left_raw);
@@ -3128,7 +3132,8 @@ impl SessionState {
             .first()
             .map(|t| (t.label.clone(), t.raw.clone(), t.record_index))
             .unwrap_or_else(|| ("Current".to_string(), String::new(), None));
-        let diff = diff_hl7_messages(&left_raw, &right_raw, options);
+        let diff =
+            diff_hl7_messages_with_dictionary(&left_raw, &right_raw, options, &self.dictionary);
         let active_diff_cursor = (multi_diff.total_diff_rows > 0).then_some(0);
         let baseline_draft = normalize_hl7_for_multiline(&left_raw);
         self.compare_modal = Some(CompareMessagesModalState {
@@ -3182,7 +3187,12 @@ impl SessionState {
                 modal.right_raw = first.raw.clone();
                 modal.right_record_index = first.record_index;
             }
-            modal.diff = diff_hl7_messages(&modal.left_raw, &modal.right_raw, modal.options);
+            modal.diff = diff_hl7_messages_with_dictionary(
+                &modal.left_raw,
+                &modal.right_raw,
+                modal.options,
+                &self.dictionary,
+            );
             let target_pairs: Vec<(&str, &str)> = modal
                 .targets
                 .iter()
@@ -3986,7 +3996,7 @@ impl SessionState {
                 *slot = rec.summary();
             }
         }
-        self.recompute_filter_if_active();
+        self.recompute_filter_for_single_record(rec_idx);
         self.invalidate_search();
         self.rebuild_selected_record_cache_internal(settings, false);
     }
@@ -4081,7 +4091,7 @@ impl SessionState {
                     *slot = rec.summary();
                 }
             }
-            self.recompute_filter_if_active();
+            self.recompute_filter_for_single_record(pending.record_index);
             self.invalidate_search();
             self.rebuild_selected_record_cache_internal(settings, true);
             self.status_message = "Reverted uncommitted raw edits.".to_string();
@@ -4356,12 +4366,14 @@ impl SessionState {
                     .collect();
                 let count = matching.len();
                 let total = self.doc.len();
-                self.filtered_record_indices = Some(matching.clone());
+                let match_set: BTreeSet<usize> = matching.iter().copied().collect();
+                let first_match = matching.first().copied();
+                self.filtered_record_indices = Some(matching);
+                self.cached_compiled_filter = Some((mode, filters));
                 self.record_page_index = 0;
                 self.status_message = format!("Showing {count} of {total} messages");
-                let match_set: BTreeSet<usize> = matching.iter().copied().collect();
                 self.selected_records.retain(|i| match_set.contains(i));
-                if matching.is_empty() {
+                if count == 0 {
                     self.selected_record = None;
                     self.selected_records.clear();
                     self.selected_segment = None;
@@ -4372,7 +4384,7 @@ impl SessionState {
                     self.inline_raw_text.clear();
                 } else if let Some(cur) = self.selected_record {
                     if !match_set.contains(&cur) {
-                        if let Some(&first) = matching.first() {
+                        if let Some(first) = first_match {
                             self.select_record(first, false, settings);
                             self.scroll_to_record = true;
                         }
@@ -4380,7 +4392,7 @@ impl SessionState {
                         self.selected_records.insert(cur);
                         self.sync_record_page_to_selected(settings);
                     }
-                } else if let Some(&first) = matching.first() {
+                } else if let Some(first) = first_match {
                     self.select_record(first, false, settings);
                     self.scroll_to_record = true;
                 }
@@ -4398,6 +4410,7 @@ impl SessionState {
         self.active_filters.clear();
         self.filter_error = None;
         self.filtered_record_indices = None;
+        self.cached_compiled_filter = None;
         self.record_page_index = 0;
         self.sync_record_page_to_selected(settings);
         self.status_message = format!("Showing all {} message(s).", self.doc.len());
@@ -4407,20 +4420,53 @@ impl SessionState {
         if self.filtered_record_indices.is_none() {
             return;
         }
-        if let Ok(Some((mode, filters))) = self.compile_active_filters() {
+        if self.cached_compiled_filter.is_none() {
+            if let Ok(Some(compiled)) = self.compile_active_filters() {
+                self.cached_compiled_filter = Some(compiled);
+            }
+        }
+        if let Some((mode, ref filters)) = self.cached_compiled_filter {
             let matching: Vec<usize> = self
                 .doc
                 .records
                 .iter()
                 .enumerate()
                 .filter_map(|(i, rec)| {
-                    Self::record_matches_filters(rec, mode, &filters).then_some(i)
+                    Self::record_matches_filters(rec, mode, filters).then_some(i)
                 })
                 .collect();
             self.filtered_record_indices = Some(matching);
         } else if let Some(ref mut indices) = self.filtered_record_indices {
             let doc_len = self.doc.len();
             indices.retain(|&i| i < doc_len);
+        }
+    }
+
+    fn recompute_filter_for_single_record(&mut self, rec_idx: usize) {
+        if self.filtered_record_indices.is_none() {
+            return;
+        }
+        if self.cached_compiled_filter.is_none() {
+            self.recompute_filter_if_active();
+            return;
+        }
+        let Some(rec) = self.doc.records.get(rec_idx) else {
+            return;
+        };
+        let Some((mode, ref filters)) = self.cached_compiled_filter else {
+            return;
+        };
+        let matches = Self::record_matches_filters(rec, mode, filters);
+        if let Some(ref mut indices) = self.filtered_record_indices {
+            match indices.binary_search(&rec_idx) {
+                Ok(pos) if !matches => {
+                    indices.remove(pos);
+                }
+                Err(pos) if matches => {
+                    indices.insert(pos, rec_idx);
+                }
+                _ => {}
+            }
         }
     }
 

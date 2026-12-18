@@ -6,9 +6,11 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use clap::Parser;
-use hl7_core::{extract_record_attachments, load_file, RecoveryMode, ScannerConfig};
+use hl7_core::{
+    extract_record_attachments, load_file, write_bytes_atomic, RecoveryMode, ScannerConfig,
+};
 
-use crate::filter::collect_input_files;
+use crate::filter::{collect_input_files, ensure_out_not_input};
 
 /// Arguments for `pipe_wrench_cli extract`.
 #[derive(Debug, Clone, Parser)]
@@ -41,7 +43,14 @@ pub struct ExtractArgs {
 /// Execute `pipe_wrench_cli extract`, returning the list of written output file paths.
 pub fn execute_extract_command(args: &ExtractArgs) -> Result<Vec<PathBuf>, String> {
     let recursive = args.recursive && !args.no_recursive;
-    let files = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    let collected = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    if collected.had_unreadable_entries {
+        return Err(
+            "Aborting extract: one or more input paths were unreadable during traversal."
+                .to_string(),
+        );
+    }
+    let files = collected.files;
 
     std::fs::create_dir_all(&args.out).map_err(|e| {
         format!(
@@ -75,18 +84,24 @@ pub fn execute_extract_command(args: &ExtractArgs) -> Result<Vec<PathBuf>, Strin
                     .attachment
                     .suggested_filename(&control_id, &item.field_path);
                 let count = name_counts.entry(base_name.clone()).or_insert(0);
-                *count += 1;
-                let final_name = if *count == 1 {
-                    base_name
-                } else if let Some((stem, ext)) = base_name.rsplit_once('.') {
-                    format!("{stem}_{}.{ext}", *count)
-                } else {
-                    format!("{base_name}_{}", *count)
-                };
-                let dest = args.out.join(final_name);
-                std::fs::write(&dest, &item.attachment.bytes)
-                    .map_err(|e| format!("failed to write '{}': {e}", dest.display()))?;
-                written.push(dest);
+                loop {
+                    *count += 1;
+                    let final_name = if *count == 1 {
+                        base_name.clone()
+                    } else if let Some((stem, ext)) = base_name.rsplit_once('.') {
+                        format!("{stem}_{}.{ext}", *count)
+                    } else {
+                        format!("{base_name}_{}", *count)
+                    };
+                    let dest = args.out.join(&final_name);
+                    if !dest.exists() {
+                        ensure_out_not_input(&dest, &files)?;
+                        write_bytes_atomic(&dest, &item.attachment.bytes)
+                            .map_err(|e| format!("failed to write '{}': {e}", dest.display()))?;
+                        written.push(dest);
+                        break;
+                    }
+                }
             }
         }
     }

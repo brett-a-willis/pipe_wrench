@@ -6,9 +6,11 @@ use std::sync::atomic::AtomicBool;
 use clap::{Parser, ValueEnum};
 use hl7_core::{
     load_files, save_records_atomic, ChangeDelimitersCmd, Document, EditCommand,
-    FilterMatchOptions, MllpEnvelope, RecordFilter, RecoveryMode, SaveOptions, SaveTerminator,
-    ScannerConfig, SortDirection, SortRecordsCmd,
+    FilterMatchOptions, MemoryBudget, MllpEnvelope, RecordFilter, RecoveryMode, SaveOptions,
+    SaveTerminator, ScannerConfig, SortDirection, SortRecordsCmd,
 };
+
+use crate::filter::{check_cli_memory_budget, ensure_out_not_input};
 
 /// Segment terminator policy for `pipe_wrench_cli convert` (`FS-5`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -91,6 +93,16 @@ pub struct ConvertArgs {
 
 /// Execute `pipe_wrench_cli convert`, returning the number of records written to `--out`.
 pub fn execute_convert_command(args: &ConvertArgs) -> Result<usize, String> {
+    ensure_out_not_input(&args.out, &args.files)?;
+    let budget = MemoryBudget::from_system();
+    let raw_hint: u64 = args
+        .files
+        .iter()
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .sum();
+    check_cli_memory_budget(raw_hint, &budget)?;
+
     let cancel = AtomicBool::new(false);
     let scanner_cfg = ScannerConfig {
         recovery_mode: RecoveryMode::RecoverNonHl7,
@@ -98,6 +110,7 @@ pub fn execute_convert_command(args: &ConvertArgs) -> Result<usize, String> {
     };
     let mut load_out =
         load_files(&args.files, scanner_cfg, &cancel, |_| {}).map_err(|e| e.to_string())?;
+    check_cli_memory_budget(load_out.total_bytes_read, &budget)?;
 
     let filter_opts = FilterMatchOptions {
         case_sensitive: !args.ignore_case,

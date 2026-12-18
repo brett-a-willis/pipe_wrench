@@ -433,12 +433,31 @@ pub fn show_directory_scan_window(ctx: &Context, state: &mut SessionState, setti
                     .clicked()
                 {
                     if let Some(ref rep) = state.scan_window.report {
-                        if let Ok(bytes) = rep.export_csv() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .set_file_name("scan_report.csv")
-                                .save_file()
-                            {
-                                let _ = std::fs::write(path, bytes);
+                        match rep.export_csv() {
+                            Ok(bytes) => {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .set_file_name("scan_report.csv")
+                                    .save_file()
+                                {
+                                    match std::fs::write(&path, bytes) {
+                                        Ok(()) => {
+                                            state.scan_window.status_or_error = Some(format!(
+                                                "Exported scan CSV to {}.",
+                                                path.display()
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            state.scan_window.status_or_error = Some(format!(
+                                                "Failed to export scan CSV to '{}': {err}",
+                                                path.display()
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                state.scan_window.status_or_error =
+                                    Some(format!("Failed to format scan CSV: {err}"));
                             }
                         }
                     }
@@ -448,12 +467,31 @@ pub fn show_directory_scan_window(ctx: &Context, state: &mut SessionState, setti
                     .clicked()
                 {
                     if let Some(ref rep) = state.scan_window.report {
-                        if let Ok(bytes) = rep.export_json() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .set_file_name("scan_report.json")
-                                .save_file()
-                            {
-                                let _ = std::fs::write(path, bytes);
+                        match rep.export_json() {
+                            Ok(bytes) => {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .set_file_name("scan_report.json")
+                                    .save_file()
+                                {
+                                    match std::fs::write(&path, bytes) {
+                                        Ok(()) => {
+                                            state.scan_window.status_or_error = Some(format!(
+                                                "Exported scan JSON to {}.",
+                                                path.display()
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            state.scan_window.status_or_error = Some(format!(
+                                                "Failed to export scan JSON to '{}': {err}",
+                                                path.display()
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                state.scan_window.status_or_error =
+                                    Some(format!("Failed to format scan JSON: {err}"));
                             }
                         }
                     }

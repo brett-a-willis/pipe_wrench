@@ -248,7 +248,13 @@ impl AppSettings {
     /// Persist settings to the default platform config path.
     pub fn save_default(&self) {
         if let Some(path) = Self::default_config_path() {
-            let _ = self.save_to(&path);
+            if let Err(err) = self.save_to(&path) {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %err,
+                    "Failed to save application settings"
+                );
+            }
         }
     }
 

@@ -9,11 +9,11 @@ use std::sync::atomic::AtomicBool;
 
 use clap::Args;
 use hl7_core::{
-    load_file, replace_in_record, save_records_atomic, FieldAddress, Hl7ReplaceOptions, Record,
-    RecoveryMode, ReplaceSummary, SaveOptions, SaveTerminator, ScannerConfig,
+    load_file, replace_in_record, save_records_atomic, FieldAddress, Hl7ReplaceOptions,
+    MemoryBudget, Record, RecoveryMode, ReplaceSummary, SaveOptions, SaveTerminator, ScannerConfig,
 };
 
-use crate::filter::collect_input_files;
+use crate::filter::{check_cli_memory_budget, collect_input_files, ensure_out_not_input};
 
 /// Arguments for `pipe_wrench_cli replace`.
 #[derive(Debug, Clone, Args)]
@@ -115,7 +115,11 @@ pub fn execute_replace_command(
     };
 
     let recursive = !args.no_recursive && args.recursive;
-    let files = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    let collected = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    let files = collected.files;
+    if let Some(ref out_path) = args.out {
+        ensure_out_not_input(out_path, &files)?;
+    }
 
     let cancel = AtomicBool::new(false);
     let scanner_cfg = ScannerConfig {
@@ -123,11 +127,17 @@ pub fn execute_replace_command(
         ..ScannerConfig::default()
     };
 
+    let budget = MemoryBudget::from_system();
+    let mut accumulated_bytes: u64 = 0;
     let mut all_records: Vec<Record> = Vec::new();
     let mut summary = ReplaceSummary::default();
 
     for path in &files {
+        let file_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        check_cli_memory_budget(accumulated_bytes.saturating_add(file_len), &budget)?;
         let out = load_file(path, scanner_cfg, &cancel).map_err(|e| e.to_string())?;
+        accumulated_bytes = accumulated_bytes.saturating_add(out.summary.bytes_read);
+        check_cli_memory_budget(accumulated_bytes, &budget)?;
         for mut rec in out.records {
             if let Some((new_bytes, occ)) = replace_in_record(&rec, &opts)? {
                 let _ = rec.replace_all_bytes(new_bytes);
@@ -138,7 +148,11 @@ pub fn execute_replace_command(
         }
     }
 
-    let exit_code = if summary.occurrences > 0 { 0 } else { 2 };
+    let exit_code = if collected.had_unreadable_entries || summary.occurrences == 0 {
+        2
+    } else {
+        0
+    };
 
     if args.dry_run {
         let report = format!(

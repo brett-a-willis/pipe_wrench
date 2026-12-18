@@ -7,7 +7,12 @@ use std::sync::atomic::AtomicBool;
 use clap::{Parser, ValueEnum};
 use directories::ProjectDirs;
 use hl7_core::ack::AckMode;
-use hl7_core::{load_files, FilterMatchOptions, RecordFilter, RecoveryMode, ScannerConfig};
+use hl7_core::{
+    load_files, write_bytes_atomic, FilterMatchOptions, MemoryBudget, RecordFilter, RecoveryMode,
+    ScannerConfig,
+};
+
+use crate::filter::{check_cli_memory_budget, ensure_out_not_input};
 use hl7_net::{
     resolve_send_scope, run_sender, MaxTriesAction, NakAction, SendHistoryEntry, SendScope,
     SenderEvent, SenderProfile,
@@ -321,9 +326,19 @@ pub async fn execute_send_command(args: &SendArgs) -> Result<i32, String> {
         recovery_mode: RecoveryMode::RecoverNonHl7,
         max_line_bytes: 64 * 1024 * 1024,
     };
+    let budget = MemoryBudget::from_system();
+    let raw_hint: u64 = args
+        .files
+        .iter()
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .sum();
+    check_cli_memory_budget(raw_hint, &budget)?;
+
     let cancel = AtomicBool::new(false);
     let mut load_out =
         load_files(&args.files, scanner_cfg, &cancel, |_| {}).map_err(|e| e.to_string())?;
+    check_cli_memory_budget(load_out.total_bytes_read, &budget)?;
 
     let filter_opts = FilterMatchOptions {
         case_sensitive: !args.ignore_case,
@@ -347,6 +362,8 @@ pub async fn execute_send_command(args: &SendArgs) -> Result<i32, String> {
         .into_iter()
         .filter_map(|i| load_out.records.get(i).map(|r| r.bytes().to_vec()))
         .collect();
+    // Free parsed Record ASTs before opening the network sender loop.
+    drop(load_out);
 
     let total_to_send = payloads.len();
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
@@ -418,6 +435,7 @@ pub async fn execute_send_command(args: &SendArgs) -> Result<i32, String> {
     }
 
     if let Some(ref csv_path) = args.history_out {
+        ensure_out_not_input(csv_path, &args.files)?;
         write_history_csv(csv_path, &history)?;
     }
 
@@ -450,7 +468,8 @@ fn write_history_csv(path: &Path, history: &[SendHistoryEntry]) -> Result<(), St
             entry.attempt
         ));
     }
-    std::fs::write(path, out).map_err(|e| format!("Failed writing '{}': {e}", path.display()))
+    write_bytes_atomic(path, out.as_bytes())
+        .map_err(|e| format!("Failed writing '{}': {e}", path.display()))
 }
 
 fn load_named_sender_profile(name_or_path: &str) -> Result<SenderProfile, String> {

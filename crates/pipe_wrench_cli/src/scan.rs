@@ -5,8 +5,11 @@ use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, ValueEnum};
 use hl7_core::{
-    scan_directory, DirectoryScanConfig, FieldAddress, FilterMatchOptions, GroupByKey, RecordFilter,
+    scan_directory, write_bytes_atomic, DirectoryScanConfig, FieldAddress, FilterMatchOptions,
+    GroupByKey, RecordFilter,
 };
+
+use crate::filter::ensure_out_not_input;
 
 /// Output format for `pipe_wrench_cli scan` (`SCAN-14`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -211,7 +214,8 @@ pub fn execute_scan_command(args: &ScanArgs) -> Result<(Vec<u8>, i32), String> {
     };
 
     if let Some(ref out_path) = args.out {
-        std::fs::write(out_path, &formatted)
+        ensure_out_not_input(out_path, std::slice::from_ref(&args.dir))?;
+        write_bytes_atomic(out_path, &formatted)
             .map_err(|e| format!("failed to write '{}': {e}", out_path.display()))?;
     }
 

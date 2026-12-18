@@ -1212,14 +1212,15 @@ impl EditCommand for ChangeDelimitersCmd {
                 continue;
             }
             let old_bytes = rec.bytes();
-            let mut updated = old_bytes.to_vec();
+            let mut updated = Vec::with_capacity(old_bytes.len());
             let mut count = 0usize;
 
             let is_header = matches!(
                 rec.kind(),
                 RecordKind::Msh | RecordKind::Fhs | RecordKind::Bhs
             );
-            let start_translate = if is_header && updated.len() >= 8 {
+            let start_translate = if is_header && old_bytes.len() >= 8 {
+                updated.extend_from_slice(&old_bytes[..8]);
                 let new_five = new_delims.as_bytes();
                 for i in 0..5 {
                     if updated[3 + i] != new_five[i] {
@@ -1229,26 +1230,59 @@ impl EditCommand for ChangeDelimitersCmd {
                 }
                 8
             } else {
-                3
+                let prefix_len = old_bytes.len().min(3);
+                updated.extend_from_slice(&old_bytes[..prefix_len]);
+                prefix_len
             };
 
-            for b in updated.iter_mut().skip(start_translate) {
-                if *b == old.field {
-                    *b = new_delims.field;
-                    count += 1;
-                } else if *b == old.component {
-                    *b = new_delims.component;
-                    count += 1;
-                } else if *b == old.repetition {
-                    *b = new_delims.repetition;
-                    count += 1;
-                } else if *b == old.escape {
-                    *b = new_delims.escape;
-                    count += 1;
-                } else if *b == old.subcomponent {
-                    *b = new_delims.subcomponent;
-                    count += 1;
+            let mut idx = start_translate;
+            while idx < old_bytes.len() {
+                let b = old_bytes[idx];
+                if b == old.escape {
+                    // Preserve closed HL7 escape sequences (e.g. `\F\`, `\.br\`, `\X0D\`)
+                    // while translating their outer escape delimiters to `new_delims.escape`.
+                    if let Some(rel_end) = old_bytes[idx + 1..].iter().position(|&c| {
+                        c == old.escape
+                            || c == old.field
+                            || c == old.component
+                            || c == old.repetition
+                            || c == old.subcomponent
+                            || c == b'\r'
+                            || c == b'\n'
+                    }) {
+                        if old_bytes[idx + 1 + rel_end] == old.escape && rel_end > 0 {
+                            updated.push(new_delims.escape);
+                            updated.extend_from_slice(&old_bytes[idx + 1..idx + 1 + rel_end]);
+                            updated.push(new_delims.escape);
+                            if old.escape != new_delims.escape {
+                                count += 2;
+                            }
+                            idx += rel_end + 2;
+                            continue;
+                        }
+                    }
+                    updated.push(new_delims.escape);
+                    if old.escape != new_delims.escape {
+                        count += 1;
+                    }
+                    idx += 1;
+                    continue;
                 }
+
+                if let Some(translated) = translate_old_delimiter(b, old, new_delims) {
+                    updated.push(translated);
+                    if translated != b {
+                        count += 1;
+                    }
+                } else if let Some(esc_code) = new_delimiter_escape_code(b, new_delims) {
+                    updated.push(new_delims.escape);
+                    updated.push(esc_code);
+                    updated.push(new_delims.escape);
+                    count += 1;
+                } else {
+                    updated.push(b);
+                }
+                idx += 1;
             }
 
             let _ = rec.replace_all_bytes(updated);
@@ -1795,4 +1829,71 @@ fn extract_first_occurrence_key(rec: &Record, addr: &FieldAddress) -> String {
         return String::new();
     };
     rec.charset().decode_display(bytes).into_owned()
+}
+
+fn translate_old_delimiter(b: u8, old: Delimiters, new_delims: Delimiters) -> Option<u8> {
+    if b == old.field {
+        Some(new_delims.field)
+    } else if b == old.component {
+        Some(new_delims.component)
+    } else if b == old.repetition {
+        Some(new_delims.repetition)
+    } else if b == old.escape {
+        Some(new_delims.escape)
+    } else if b == old.subcomponent {
+        Some(new_delims.subcomponent)
+    } else {
+        None
+    }
+}
+
+fn new_delimiter_escape_code(b: u8, new_delims: Delimiters) -> Option<u8> {
+    if b == new_delims.field {
+        Some(b'F')
+    } else if b == new_delims.component {
+        Some(b'S')
+    } else if b == new_delims.repetition {
+        Some(b'R')
+    } else if b == new_delims.escape {
+        Some(b'E')
+    } else if b == new_delims.subcomponent {
+        Some(b'T')
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::io::load_from_bytes;
+    use crate::scanner::ScannerConfig;
+
+    #[test]
+    fn change_delimiters_escapes_literal_new_delimiters_without_double_escaping() {
+        let raw = b"MSH|^~\\&|APP|FAC|DST|FAC|202601010000||ORU^R01|1|P|2.5.1\rOBX|1|TX|CODE||Total: #5; rate \\F\\ ok|F\r";
+        let records = load_from_bytes(raw, ScannerConfig::default())
+            .unwrap()
+            .records;
+        let mut doc = Document::from_records(records);
+
+        // Change field separator to `#`, component separator to `;`, escape to `!`
+        let mut cmd = ChangeDelimitersCmd::new(b"#;~!&".to_vec());
+        cmd.apply(&mut doc).unwrap();
+
+        let rec = &doc.records[0];
+        assert_eq!(rec.delimiters().field, b'#');
+        assert_eq!(rec.delimiters().component, b';');
+        assert_eq!(rec.delimiters().escape, b'!');
+
+        let obx5 = rec.field_bytes(1, &"OBX-5".parse().unwrap()).unwrap();
+        assert_eq!(obx5, b"Total: !F!5!S! rate !F! ok");
+        assert_eq!(
+            rec.delimiters().decode_escapes(obx5),
+            b"Total: #5; rate # ok"
+        );
+        // OBX-6 must remain intact (no field shift)
+        let obx6 = rec.field_bytes(1, &"OBX-6".parse().unwrap()).unwrap();
+        assert_eq!(obx6, b"F");
+    }
 }

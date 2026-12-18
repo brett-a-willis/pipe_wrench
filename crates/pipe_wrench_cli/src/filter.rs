@@ -10,8 +10,9 @@ use std::sync::atomic::AtomicBool;
 
 use clap::Parser;
 use hl7_core::{
-    load_file, normalize_extension_glob, save_records_atomic, FilterMatchOptions, Record,
-    RecordFilter, RecoveryMode, SaveOptions, SaveTerminator, ScannerConfig,
+    format_memory_bytes, load_file, normalize_extension_glob, save_records_atomic,
+    write_bytes_atomic, FilterMatchOptions, MemoryBudget, Record, RecordFilter, RecoveryMode,
+    SaveOptions, SaveTerminator, ScannerConfig,
 };
 use walkdir::WalkDir;
 
@@ -72,12 +73,80 @@ pub struct FilterArgs {
     pub out: Option<PathBuf>,
 }
 
+/// Check whether `raw_bytes` exceeds the safe CLI [`MemoryBudget`].
+pub(crate) fn check_cli_memory_budget(raw_bytes: u64, budget: &MemoryBudget) -> Result<(), String> {
+    if budget.exceeds_budget(raw_bytes) {
+        return Err(format!(
+            "Input data (~{} estimated in-memory) exceeds safe CLI memory budget ({}); narrow the input set or use --filter.",
+            format_memory_bytes(budget.estimated_heap_bytes(raw_bytes)),
+            format_memory_bytes(budget.safe_load_budget_bytes),
+        ));
+    }
+    Ok(())
+}
+
+/// Reject `--out` when it resolves to the same path as any input path.
+pub(crate) fn ensure_out_not_input(out_path: &Path, input_paths: &[PathBuf]) -> Result<(), String> {
+    let norm_out = normalize_for_compare(out_path);
+    for input in input_paths {
+        if normalize_for_compare(input) == norm_out {
+            return Err(format!(
+                "Refusing to overwrite input path '{}' with --out.",
+                out_path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn normalize_for_compare(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        let parent_dir = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(canon_parent) = std::fs::canonicalize(parent_dir) {
+            return canon_parent.join(name);
+        }
+    }
+    let mut normalized = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        PathBuf::from(normalized.to_string_lossy().to_ascii_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        normalized
+    }
+}
+
+/// Result of discovering input files across files and directories.
+pub struct CollectedInputFiles {
+    /// Sorted list of discovered input files.
+    pub files: Vec<PathBuf>,
+    /// `true` if any directory or entry could not be read during traversal.
+    pub had_unreadable_entries: bool,
+}
+
 /// Discover input files from a mix of file and directory paths (`D-26`).
 pub fn collect_input_files(
     inputs: &[PathBuf],
     recursive: bool,
     ext_spec: &str,
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<CollectedInputFiles, String> {
     let mut allowed_exts: Vec<String> = Vec::new();
     let mut allow_all = false;
     for raw in ext_spec.split(',') {
@@ -92,6 +161,7 @@ pub fn collect_input_files(
     }
 
     let mut files = Vec::new();
+    let mut had_unreadable_entries = false;
     for input in inputs {
         if !input.exists() {
             return Err(format!("Input path '{}' does not exist.", input.display()));
@@ -101,23 +171,36 @@ pub fn collect_input_files(
         } else if input.is_dir() {
             let max_depth = if recursive { usize::MAX } else { 1 };
             let mut dir_files = Vec::new();
-            for entry in WalkDir::new(input)
+            for entry_res in WalkDir::new(input)
                 .max_depth(max_depth)
                 .follow_links(false)
                 .into_iter()
-                .filter_map(Result::ok)
             {
-                if entry.file_type().is_file()
-                    && matches_ext(entry.path(), allow_all, &allowed_exts)
-                {
-                    dir_files.push(entry.into_path());
+                match entry_res {
+                    Ok(entry) => {
+                        if entry.file_type().is_file()
+                            && matches_ext(entry.path(), allow_all, &allowed_exts)
+                        {
+                            dir_files.push(entry.into_path());
+                        }
+                    }
+                    Err(err) => {
+                        had_unreadable_entries = true;
+                        let _ = std::io::Write::write_fmt(
+                            &mut std::io::stderr(),
+                            format_args!("Warning: unreadable path during traversal: {err}\n"),
+                        );
+                    }
                 }
             }
             dir_files.sort();
             files.extend(dir_files);
         }
     }
-    Ok(files)
+    Ok(CollectedInputFiles {
+        files,
+        had_unreadable_entries,
+    })
 }
 
 fn matches_ext(path: &Path, allow_all: bool, allowed_exts: &[String]) -> bool {
@@ -146,7 +229,11 @@ pub fn execute_filter_command(args: &FilterArgs) -> Result<(Vec<u8>, i32), Strin
     )?;
 
     let recursive = !args.no_recursive && args.recursive;
-    let files = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    let collected = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    let files = collected.files;
+    if let Some(ref out_path) = args.out {
+        ensure_out_not_input(out_path, &files)?;
+    }
 
     let cancel = AtomicBool::new(false);
     let scanner_cfg = ScannerConfig {
@@ -154,6 +241,8 @@ pub fn execute_filter_command(args: &FilterArgs) -> Result<(Vec<u8>, i32), Strin
         ..ScannerConfig::default()
     };
 
+    let budget = MemoryBudget::from_system();
+    let mut retained_bytes: u64 = 0;
     let mut matched_records: Vec<Record> = Vec::new();
     for path in &files {
         let out = load_file(path, scanner_cfg, &cancel).map_err(|e| e.to_string())?;
@@ -163,18 +252,24 @@ pub fn execute_filter_command(args: &FilterArgs) -> Result<(Vec<u8>, i32), Strin
                 None => true,
             };
             if keep {
+                retained_bytes = retained_bytes.saturating_add(rec.bytes().len() as u64);
+                check_cli_memory_budget(retained_bytes, &budget)?;
                 matched_records.push(rec);
             }
         }
     }
 
     let match_count = matched_records.len();
-    let exit_code = if match_count == 0 { 2 } else { 0 };
+    let exit_code = if collected.had_unreadable_entries || match_count == 0 {
+        2
+    } else {
+        0
+    };
 
     if args.count {
         let text = format!("{match_count}\n").into_bytes();
         if let Some(ref out_path) = args.out {
-            std::fs::write(out_path, &text)
+            write_bytes_atomic(out_path, &text)
                 .map_err(|e| format!("Failed writing '{}': {e}", out_path.display()))?;
         }
         return Ok((text, exit_code));

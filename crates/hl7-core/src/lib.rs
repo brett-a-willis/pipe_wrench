@@ -42,9 +42,10 @@ pub use dictionary::{
     data_type_component, field_data_type, DataTypeComponent, Hl7Dictionary, SegmentDictionaryEntry,
 };
 pub use diff::{
-    compute_char_diff_spans, diff_hl7_message_set, diff_hl7_messages, CharDiffKind, CharDiffSpan,
-    DiffChangeKind, DiffOptions, FieldDiffRow, MessageDiffResult, MultiFieldDiffRow,
-    MultiMessageDiffResult, MultiSegmentDiffBlock, SegmentDiffBlock, TargetFieldDiffCell,
+    compute_char_diff_spans, diff_hl7_message_set, diff_hl7_messages,
+    diff_hl7_messages_with_dictionary, CharDiffKind, CharDiffSpan, DiffChangeKind, DiffOptions,
+    FieldDiffRow, MessageDiffResult, MultiFieldDiffRow, MultiMessageDiffResult,
+    MultiSegmentDiffBlock, SegmentDiffBlock, TargetFieldDiffCell,
 };
 pub use edit::{
     clear_segment_field, rewrite_segment_field, AssignFieldCmd, BatchEditRecordsCmd,
@@ -63,8 +64,8 @@ pub use filter::{
 pub use io::{
     list_zip_entries, load_file, load_file_with_limit, load_files, load_from_bytes,
     load_zip_entries, load_zip_entries_with_limit, save_records_atomic,
-    save_selected_records_atomic, FileFilterList, LoadProgress, MultiLoadOutput, SaveOptions,
-    MAX_DECOMPRESSED_BYTES,
+    save_selected_records_atomic, write_bytes_atomic, FileFilterList, LoadProgress,
+    MultiLoadOutput, SaveOptions, MAX_DECOMPRESSED_BYTES,
 };
 pub use memory::{
     estimate_file_set_metrics, format_memory_bytes, MemoryBudget, AST_EXPANSION_FACTOR,

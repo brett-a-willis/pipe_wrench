@@ -6,12 +6,14 @@ use std::sync::atomic::AtomicBool;
 use clap::{Parser, ValueEnum};
 use directories::ProjectDirs;
 use hl7_core::{
-    load_files, DelimitedExportOptions, DelimitedQuoteMode, ExportEncoding, ExportRowScope,
-    FieldAddress, FilterMatchOptions, FixedWidthAlign, FixedWidthColumnSpec,
-    FixedWidthExportOptions, Hl7Dictionary, RecordFilter, RecoveryMode, ReportColumn,
+    load_files, write_bytes_atomic, DelimitedExportOptions, DelimitedQuoteMode, ExportEncoding,
+    ExportRowScope, FieldAddress, FilterMatchOptions, FixedWidthAlign, FixedWidthColumnSpec,
+    FixedWidthExportOptions, Hl7Dictionary, MemoryBudget, RecordFilter, RecoveryMode, ReportColumn,
     ReportDefinition, ReportRowGrain, ReportTable, ScannerConfig, SortDirection, SortKeySpec,
     SortKeyType,
 };
+
+use crate::filter::{check_cli_memory_budget, ensure_out_not_input};
 
 /// Output format for `pipe_wrench_cli report` (`RPT-3..RPT-8`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -204,6 +206,19 @@ pub fn execute_report_command(args: &ReportArgs) -> Result<Vec<u8>, String> {
         );
     }
 
+    if let Some(ref out_path) = args.out {
+        ensure_out_not_input(out_path, &args.files)?;
+    }
+
+    let budget = MemoryBudget::from_system();
+    let raw_hint: u64 = args
+        .files
+        .iter()
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .sum();
+    check_cli_memory_budget(raw_hint, &budget)?;
+
     let cancel = AtomicBool::new(false);
     let scanner_cfg = ScannerConfig {
         recovery_mode: RecoveryMode::RecoverNonHl7,
@@ -211,6 +226,7 @@ pub fn execute_report_command(args: &ReportArgs) -> Result<Vec<u8>, String> {
     };
     let mut load_out =
         load_files(&args.files, scanner_cfg, &cancel, |_| {}).map_err(|e| e.to_string())?;
+    check_cli_memory_budget(load_out.total_bytes_read, &budget)?;
 
     let filter_opts = FilterMatchOptions {
         case_sensitive: !args.ignore_case,
@@ -275,7 +291,7 @@ pub fn execute_report_command(args: &ReportArgs) -> Result<Vec<u8>, String> {
     };
 
     if let Some(ref out_path) = args.out {
-        std::fs::write(out_path, &bytes)
+        write_bytes_atomic(out_path, &bytes)
             .map_err(|e| format!("Failed writing '{}': {e}", out_path.display()))?;
     }
 

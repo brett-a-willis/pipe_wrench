@@ -6,12 +6,12 @@ use std::sync::atomic::AtomicBool;
 
 use clap::Parser;
 use hl7_core::{
-    load_file, save_records_atomic, MllpEnvelope, PhiScrubber, Record, RecoveryMode, SaveOptions,
-    SaveTerminator, ScannerConfig,
+    load_file, save_records_atomic, MemoryBudget, MllpEnvelope, PhiScrubber, Record, RecoveryMode,
+    SaveOptions, SaveTerminator, ScannerConfig,
 };
 
 use crate::convert::CliTerminator;
-use crate::filter::collect_input_files;
+use crate::filter::{check_cli_memory_budget, collect_input_files, ensure_out_not_input};
 
 /// Arguments for `pipe_wrench_cli scrub`.
 #[derive(Debug, Clone, Parser)]
@@ -60,7 +60,14 @@ pub struct ScrubArgs {
 /// Execute `pipe_wrench_cli scrub`, returning `(records_written, seed_used)`.
 pub fn execute_scrub_command(args: &ScrubArgs) -> Result<(usize, String), String> {
     let recursive = args.recursive && !args.no_recursive;
-    let files = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    let collected = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    if collected.had_unreadable_entries {
+        return Err(
+            "Aborting scrub: one or more input paths were unreadable during traversal.".to_string(),
+        );
+    }
+    let files = collected.files;
+    ensure_out_not_input(&args.out, &files)?;
 
     let cancel = AtomicBool::new(false);
     let scanner_cfg = ScannerConfig {
@@ -68,10 +75,16 @@ pub fn execute_scrub_command(args: &ScrubArgs) -> Result<(usize, String), String
         ..ScannerConfig::default()
     };
 
+    let budget = MemoryBudget::from_system();
+    let mut accumulated_bytes: u64 = 0;
     let mut all_records: Vec<Record> = Vec::new();
     for path in &files {
+        let file_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        check_cli_memory_budget(accumulated_bytes.saturating_add(file_len), &budget)?;
         let out = load_file(path, scanner_cfg, &cancel)
             .map_err(|e| format!("failed to load '{}': {e}", path.display()))?;
+        accumulated_bytes = accumulated_bytes.saturating_add(out.summary.bytes_read);
+        check_cli_memory_budget(accumulated_bytes, &budget)?;
         all_records.extend(out.records);
     }
 

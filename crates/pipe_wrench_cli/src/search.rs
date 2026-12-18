@@ -11,13 +11,13 @@ use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, ValueEnum};
 use hl7_core::{
-    find_search_matches_with_options, load_file, summarize_matches_by_field, FieldAddress,
-    FieldHitCount, FilterMatchOptions, Record, RecordFilter, RecoveryMode, SaveTerminator,
-    ScannerConfig, SearchQueryOptions,
+    find_search_matches_with_options, load_file, summarize_matches_by_field, write_bytes_atomic,
+    FieldAddress, FieldHitCount, FilterMatchOptions, MemoryBudget, Record, RecordFilter,
+    RecoveryMode, SaveTerminator, ScannerConfig, SearchQueryOptions,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::filter::collect_input_files;
+use crate::filter::{check_cli_memory_budget, collect_input_files, ensure_out_not_input};
 
 /// Output format for `pipe_wrench_cli search` (`D-26`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -184,7 +184,11 @@ pub fn execute_search_command(args: &SearchArgs) -> Result<(Vec<u8>, i32), Strin
         .collect::<Result<Vec<_>, _>>()?;
 
     let recursive = !args.no_recursive && args.recursive;
-    let files = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    let collected = collect_input_files(&args.inputs, recursive, &args.ext)?;
+    let files = collected.files;
+    if let Some(ref out_path) = args.out {
+        ensure_out_not_input(out_path, &files)?;
+    }
 
     let cancel = AtomicBool::new(false);
     let scanner_cfg = ScannerConfig {
@@ -192,68 +196,82 @@ pub fn execute_search_command(args: &SearchArgs) -> Result<(Vec<u8>, i32), Strin
         ..ScannerConfig::default()
     };
 
+    let budget = MemoryBudget::from_system();
+    let mut accumulated_bytes: u64 = 0;
     let mut all_core_matches = Vec::new();
     let mut rows: Vec<SearchResultRow> = Vec::new();
 
     'file_loop: for path in &files {
+        let file_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        check_cli_memory_budget(accumulated_bytes.saturating_add(file_len), &budget)?;
         let out = load_file(path, scanner_cfg, &cancel).map_err(|e| e.to_string())?;
-        let file_matches = find_search_matches_with_options(&out.records, &search_opts)?;
-        let mut last_rec_seen: Option<usize> = None;
+        accumulated_bytes = accumulated_bytes.saturating_add(out.summary.bytes_read);
+        check_cli_memory_budget(accumulated_bytes, &budget)?;
 
-        for m in file_matches {
-            if args.first && last_rec_seen == Some(m.record_index) {
-                continue;
-            }
-            last_rec_seen = Some(m.record_index);
+        for (rec_idx, rec) in out.records.iter().enumerate() {
+            let file_matches =
+                find_search_matches_with_options(std::slice::from_ref(rec), &search_opts)?;
+            let mut last_rec_seen: Option<usize> = None;
 
-            let rec = &out.records[m.record_index];
-            let charset = rec.charset();
-            let field_path = m
-                .field_address
-                .map_or_else(|| "(segment)".to_string(), |a| a.to_string());
+            for mut m in file_matches {
+                m.record_index = rec_idx;
+                if args.first && last_rec_seen == Some(rec_idx) {
+                    continue;
+                }
+                last_rec_seen = Some(rec_idx);
 
-            let context_fields: Vec<(String, String)> = with_addrs
-                .iter()
-                .map(|addr| {
-                    let val = extract_first_field_value(rec, addr);
-                    (addr.to_string(), val)
-                })
-                .collect();
+                let charset = rec.charset();
+                let field_path = m
+                    .field_address
+                    .map_or_else(|| "(segment)".to_string(), |a| a.to_string());
 
-            let segment_text = args.print_segment.then(|| {
-                rec.segment_bytes(m.segment_index)
-                    .map(|b| charset.decode_display(b).into_owned())
-                    .unwrap_or_default()
-            });
+                let context_fields: Vec<(String, String)> = with_addrs
+                    .iter()
+                    .map(|addr| {
+                        let val = extract_first_field_value(rec, addr);
+                        (addr.to_string(), val)
+                    })
+                    .collect();
 
-            let record_text = args.print_record.then(|| {
-                let mut buf = Vec::new();
-                let _ = rec.write_to(&mut buf, SaveTerminator::CrLf, None);
-                charset.decode_display(&buf).trim_end().to_string()
-            });
+                let segment_text = args.print_segment.then(|| {
+                    rec.segment_bytes(m.segment_index)
+                        .map(|b| charset.decode_display(b).into_owned())
+                        .unwrap_or_default()
+                });
 
-            all_core_matches.push(m.clone());
-            rows.push(SearchResultRow {
-                file: path.display().to_string(),
-                record_number: m.record_index + 1,
-                segment_number: m.segment_index + 1,
-                field_path,
-                value: m.matched_value,
-                context_fields,
-                segment_text,
-                record_text,
-            });
+                let record_text = args.print_record.then(|| {
+                    let mut buf = Vec::new();
+                    let _ = rec.write_to(&mut buf, SaveTerminator::CrLf, None);
+                    charset.decode_display(&buf).trim_end().to_string()
+                });
 
-            if let Some(limit) = args.limit {
-                if rows.len() >= limit {
-                    break 'file_loop;
+                all_core_matches.push(m.clone());
+                rows.push(SearchResultRow {
+                    file: path.display().to_string(),
+                    record_number: rec_idx + 1,
+                    segment_number: m.segment_index + 1,
+                    field_path,
+                    value: m.matched_value,
+                    context_fields,
+                    segment_text,
+                    record_text,
+                });
+
+                if let Some(limit) = args.limit {
+                    if rows.len() >= limit {
+                        break 'file_loop;
+                    }
                 }
             }
         }
     }
 
     let summary_by_field = summarize_matches_by_field(&all_core_matches);
-    let exit_code = if rows.is_empty() { 2 } else { 0 };
+    let exit_code = if collected.had_unreadable_entries || rows.is_empty() {
+        2
+    } else {
+        0
+    };
 
     let formatted = match args.format {
         SearchOutputFormat::Json => {
@@ -273,7 +291,7 @@ pub fn execute_search_command(args: &SearchArgs) -> Result<(Vec<u8>, i32), Strin
     };
 
     if let Some(ref out_path) = args.out {
-        std::fs::write(out_path, &formatted)
+        write_bytes_atomic(out_path, &formatted)
             .map_err(|e| format!("Failed writing '{}': {e}", out_path.display()))?;
     }
 

@@ -37,7 +37,7 @@ fn main() {
         Commands::Scan(args) => match execute_scan_command(&args) {
             Ok((bytes, code)) => {
                 if args.out.is_none() && !args.quiet {
-                    let _ = std::io::stdout().write_all(&bytes);
+                    write_stdout_or_exit(&bytes, code);
                 }
                 std::process::exit(code);
             }
@@ -87,7 +87,7 @@ fn main() {
         Commands::Report(args) => match execute_report_command(&args) {
             Ok(bytes) => {
                 if args.out.is_none() {
-                    let _ = std::io::stdout().write_all(&bytes);
+                    write_stdout_or_exit(&bytes, 0);
                 }
                 std::process::exit(0);
             }
@@ -106,7 +106,7 @@ fn main() {
         Commands::Filter(args) => match execute_filter_command(&args) {
             Ok((bytes, code)) => {
                 if args.out.is_none() || args.count {
-                    let _ = std::io::stdout().write_all(&bytes);
+                    write_stdout_or_exit(&bytes, code);
                 }
                 std::process::exit(code);
             }
@@ -118,7 +118,7 @@ fn main() {
         Commands::Search(args) => match execute_search_command(&args) {
             Ok((bytes, code)) => {
                 if args.out.is_none() {
-                    let _ = std::io::stdout().write_all(&bytes);
+                    write_stdout_or_exit(&bytes, code);
                 }
                 std::process::exit(code);
             }
@@ -129,7 +129,7 @@ fn main() {
         },
         Commands::Replace(args) => match execute_replace_command(&args) {
             Ok((bytes, _, code)) => {
-                let _ = std::io::stdout().write_all(&bytes);
+                write_stdout_or_exit(&bytes, code);
                 std::process::exit(code);
             }
             Err(err) => {
@@ -167,5 +167,16 @@ fn main() {
                 std::process::exit(1);
             }
         },
+    }
+}
+
+fn write_stdout_or_exit(bytes: &[u8], success_code: i32) {
+    let mut stdout = std::io::stdout().lock();
+    if let Err(err) = stdout.write_all(bytes).and_then(|()| stdout.flush()) {
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(success_code);
+        }
+        let _ = writeln!(std::io::stderr(), "Error writing to stdout: {err}");
+        std::process::exit(1);
     }
 }

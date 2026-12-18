@@ -432,6 +432,38 @@ pub fn save_records_atomic(
     Ok(())
 }
 
+/// Atomically write raw `bytes` to `path` via a temp file in the destination directory + rename.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), IoError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let temp = NamedTempFile::new_in(parent).map_err(|source| IoError::FileIo {
+        path: path.to_path_buf(),
+        source,
+    })?;
+
+    {
+        let mut writer = BufWriter::new(temp.as_file());
+        writer.write_all(bytes).map_err(|source| IoError::FileIo {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        writer.flush().map_err(|source| IoError::FileIo {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    }
+
+    temp.persist(path).map_err(|err| IoError::AtomicPersist {
+        path: path.to_path_buf(),
+        source: err.error,
+    })?;
+
+    Ok(())
+}
+
 /// Atomically save only the records at `indices` (preserving selection order, skipping out-of-bounds)
 /// (FS-1, FS-7).
 pub fn save_selected_records_atomic(

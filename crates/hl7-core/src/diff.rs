@@ -157,13 +157,25 @@ impl MessageDiffResult {
     }
 }
 
-/// Compute a structure-aware, inline character-level WinMerge-style diff between two HL7 v2 messages.
+/// Compute a structure-aware, inline character-level WinMerge-style diff between two HL7 v2 messages
+/// using the built-in HL7 dictionary.
 pub fn diff_hl7_messages(
     left_raw: &str,
     right_raw: &str,
     options: DiffOptions,
 ) -> MessageDiffResult {
     let dict = Hl7Dictionary::builtin();
+    diff_hl7_messages_with_dictionary(left_raw, right_raw, options, &dict)
+}
+
+/// Compute a structure-aware, inline character-level WinMerge-style diff between two HL7 v2 messages
+/// using the supplied `dict` (including any user Z-segment overlays).
+pub fn diff_hl7_messages_with_dictionary(
+    left_raw: &str,
+    right_raw: &str,
+    options: DiffOptions,
+    dict: &Hl7Dictionary,
+) -> MessageDiffResult {
     let left_parsed = parse_message_segments(left_raw);
     let right_parsed = parse_message_segments(right_raw);
 
@@ -229,7 +241,7 @@ pub fn diff_hl7_messages(
                     r_seg,
                     left_delims,
                     right_delims,
-                    &dict,
+                    dict,
                     options,
                 );
                 let any_diff = rows.iter().any(|r| r.kind != DiffChangeKind::Unchanged);
@@ -262,7 +274,7 @@ pub fn diff_hl7_messages(
                     l_seg,
                     left_delims,
                     DiffChangeKind::Removed,
-                    &dict,
+                    dict,
                     seg_desc.as_deref(),
                 );
                 total_diff_rows += rows.iter().filter(|r| r.is_navigable_diff).count();
@@ -284,7 +296,7 @@ pub fn diff_hl7_messages(
                     r_seg,
                     right_delims,
                     DiffChangeKind::Added,
-                    &dict,
+                    dict,
                     seg_desc.as_deref(),
                 );
                 total_diff_rows += rows.iter().filter(|r| r.is_navigable_diff).count();

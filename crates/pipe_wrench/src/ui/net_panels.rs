@@ -20,6 +20,8 @@ use tokio::sync::mpsc;
 pub const MAX_ACK_LOG_ENTRIES: usize = 1_000;
 /// Default bounded ring-buffer capacity for send history entries.
 pub const MAX_SEND_HISTORY_ENTRIES: usize = 10_000;
+/// Maximum number of closed historical listener connections retained in `connections`.
+pub const MAX_CLOSED_CONNECTIONS: usize = 500;
 
 use crate::config::{
     load_listener_profile_file, load_sender_profile_file, save_listener_profile_in,
@@ -452,6 +454,24 @@ impl NetworkPanelState {
         self.total_acked = 0;
         self.total_malformed = 0;
         self.ack_log_dropped_oldest = 0;
+    }
+
+    /// Evict the oldest closed connections if more than [`MAX_CLOSED_CONNECTIONS`] are retained,
+    /// always preserving all active connections.
+    pub fn prune_closed_connections(&mut self) {
+        let closed_count = self.connections.iter().filter(|c| !c.active).count();
+        if closed_count <= MAX_CLOSED_CONNECTIONS {
+            return;
+        }
+        let mut to_drop = closed_count - MAX_CLOSED_CONNECTIONS;
+        self.connections.retain(|c| {
+            if !c.active && to_drop > 0 {
+                to_drop -= 1;
+                false
+            } else {
+                true
+            }
+        });
     }
 
     /// Append a send history entry to the bounded `send_history` ring buffer.
@@ -907,10 +927,16 @@ impl NetworkPanelState {
                 ListenerEvent::ClientDisconnected {
                     conn_id, messages, ..
                 } => {
-                    if let Some(row) = self.connections.iter_mut().find(|c| c.conn_id == conn_id) {
+                    if let Some(row) = self
+                        .connections
+                        .iter_mut()
+                        .rev()
+                        .find(|c| c.conn_id == conn_id)
+                    {
                         row.active = false;
                         row.messages_received = messages;
                     }
+                    self.prune_closed_connections();
                 }
                 ListenerEvent::RecordReceived {
                     record, raw, peer, ..
@@ -931,7 +957,12 @@ impl NetworkPanelState {
                 ListenerEvent::MalformedPacket { conn_id, info } => {
                     let peer_label = info.peer_addr.to_string();
                     let summary = format!("Malformed packet from {peer_label}: {}", info.reason);
-                    if let Some(row) = self.connections.iter_mut().find(|c| c.conn_id == conn_id) {
+                    if let Some(row) = self
+                        .connections
+                        .iter_mut()
+                        .rev()
+                        .find(|c| c.conn_id == conn_id)
+                    {
                         row.last_error = Some(info.reason.clone());
                     }
                     self.listener_status_or_error = Some(summary);
@@ -948,7 +979,12 @@ impl NetworkPanelState {
                     });
                 }
                 ListenerEvent::ClientError { conn_id, error } => {
-                    if let Some(row) = self.connections.iter_mut().find(|c| c.conn_id == conn_id) {
+                    if let Some(row) = self
+                        .connections
+                        .iter_mut()
+                        .rev()
+                        .find(|c| c.conn_id == conn_id)
+                    {
                         row.last_error = Some(error.clone());
                     }
                     self.listener_status_or_error = Some(error);
@@ -2478,7 +2514,18 @@ fn show_ack_log_tab_ui(ui: &mut Ui, net: &mut NetworkPanelState) {
             .add_filter("CSV (*.csv)", &["csv"])
             .save_file()
         {
-            let _ = std::fs::write(path, csv_body);
+            match std::fs::write(&path, csv_body) {
+                Ok(()) => {
+                    net.sender_status_or_error =
+                        Some(format!("Exported send history CSV to {}.", path.display()));
+                }
+                Err(err) => {
+                    net.sender_status_or_error = Some(format!(
+                        "Failed to export send history CSV to '{}': {err}",
+                        path.display()
+                    ));
+                }
+            }
         }
     }
 }
