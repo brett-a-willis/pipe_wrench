@@ -15,7 +15,7 @@ use crate::filter::{collect_input_files, ensure_out_not_input};
 /// Arguments for `pipe_wrench_cli extract`.
 #[derive(Debug, Clone, Parser)]
 pub struct ExtractArgs {
-    /// One or more input files or directories (`.hl7`, `.txt`, `.dat`, `.gz`, `.zip`).
+    /// One or more input files or directories (`.hl7`, `.txt`, `.dat`, `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, `.7z`).
     #[arg(required = true)]
     pub inputs: Vec<PathBuf>,
 
@@ -35,8 +35,11 @@ pub struct ExtractArgs {
     #[arg(long, default_value_t = false)]
     pub no_recursive: bool,
 
-    /// Comma-separated extension patterns when traversing directories (default: `txt,dat,hl7,gz,zip`).
-    #[arg(long, default_value = "txt,dat,hl7,gz,zip")]
+    /// Comma-separated extension patterns when traversing directories (default: `txt,dat,hl7,gz,bz2,xz,zst,zip,tar,tgz,tbz2,txz,tzst,7z`).
+    #[arg(
+        long,
+        default_value = "txt,dat,hl7,gz,bz2,xz,zst,zip,tar,tgz,tbz2,txz,tzst,7z"
+    )]
     pub ext: String,
 }
 

@@ -13,10 +13,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
-use flate2::read::GzDecoder;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use sevenz_rust2::{ArchiveReader as SevenZReader, EntryDecision, Password};
+use tar::Archive as TarArchive;
 use walkdir::WalkDir;
 use zip::ZipArchive;
 
@@ -24,6 +25,10 @@ use crate::address::FieldAddress;
 use crate::delimiters::Delimiters;
 use crate::error::CoreError;
 use crate::filter::RecordFilter;
+use crate::io::{
+    detect_format_with_magic, is_multi_entry_archive, open_stream_decoder, DetectedFormat,
+    MAX_DECOMPRESSED_BYTES, MAX_TOTAL_ARCHIVE_DECOMPRESSED_BYTES,
+};
 use crate::record::RecordKind;
 use crate::scanner::{MllpEnvelope, RecordBoundaryScanner, RecoveryMode, ScanEvent, ScannerConfig};
 
@@ -83,7 +88,7 @@ pub struct DirectoryScanConfig {
     pub envelope: MllpEnvelope,
     /// Optional combinable group-by keys (`SCAN-7`, `SCAN-8`).
     pub group_by: Vec<GroupByKey>,
-    /// Stream-decompress `.zip` and `.gz` archives (`SCAN-9`).
+    /// Stream-decompress `.zip`, `.gz`, `.bz2`, `.xz`, `.zst`, `.tar*`, and `.7z` archives (`SCAN-9`).
     pub scan_archives: bool,
     /// Count duplicate `MSH-10` control IDs within each file and across the scan (`SCAN-12`).
     pub check_duplicate_control_ids: bool,
@@ -665,19 +670,15 @@ where
             continue;
         }
 
-        let is_zip = config.scan_archives
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+        let is_archive = config.scan_archives && is_multi_entry_archive(&path);
 
         let file_name = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default();
 
-        // Include file if it matches extension filters OR if it's a .zip archive whose inner entries may match (SCAN-9).
-        if !is_zip && !matches_extension_filter(file_name, &ext_globset) {
+        // Include file if it matches extension filters OR if it's a multi-entry archive whose inner entries may match (SCAN-9).
+        if !is_archive && !matches_extension_filter(file_name, &ext_globset) {
             continue;
         }
 
@@ -788,141 +789,104 @@ fn scan_candidate_file(
         }
     }
 
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default();
-
-    // SCAN-9: Transparent streaming .zip archive scanning (`archive.zip!entry.txt`).
-    if config.scan_archives && ext.eq_ignore_ascii_case("zip") {
-        let file = match File::open(path) {
-            Ok(f) => f,
-            Err(e) => {
-                return vec![unreadable_result(
+    // SCAN-9: Transparent streaming archive & compressed-stream scanning.
+    if config.scan_archives {
+        match detect_format_with_magic(path) {
+            Ok(DetectedFormat::UnsupportedCompressZ) => {
+                return vec![skipped_result(
                     rel_display,
                     path,
                     size_bytes,
                     modified_unix_secs,
-                    e.to_string(),
+                    "unsupported .Z (LZW compress) format".to_string(),
                 )];
             }
-        };
-        let mut archive = match ZipArchive::new(file) {
-            Ok(a) => a,
-            Err(e) => {
-                return vec![unreadable_result(
-                    rel_display,
+            Ok(DetectedFormat::Zip) => {
+                return scan_zip_archive(
                     path,
+                    rel_display,
                     size_bytes,
                     modified_unix_secs,
-                    e.to_string(),
-                )];
+                    config,
+                    ext_globset,
+                    exclude_globset,
+                    cancel,
+                );
             }
-        };
-
-        let mut zip_results = Vec::new();
-        for i in 0..archive.len() {
-            if cancel.load(Ordering::Relaxed) {
-                break;
+            Ok(DetectedFormat::Tar(codec)) => {
+                return scan_tar_archive(
+                    path,
+                    codec,
+                    rel_display,
+                    size_bytes,
+                    modified_unix_secs,
+                    config,
+                    ext_globset,
+                    exclude_globset,
+                    cancel,
+                );
             }
-            let Ok(entry) = archive.by_index(i) else {
-                continue;
-            };
-            if entry.is_dir() {
-                continue;
+            Ok(DetectedFormat::SevenZ) => {
+                return scan_7z_archive(
+                    path,
+                    rel_display,
+                    size_bytes,
+                    modified_unix_secs,
+                    config,
+                    ext_globset,
+                    exclude_globset,
+                    cancel,
+                );
             }
-            let entry_name = entry.name().replace('\\', "/");
-            let entry_base = Path::new(&entry_name)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(&entry_name);
-
-            if exclude_globset.is_match(&entry_name)
-                || !matches_extension_filter(entry_base, ext_globset)
-            {
-                continue;
-            }
-
-            let entry_size = entry.size();
-            if let Some(max_sz) = config.max_file_size {
-                if entry_size > max_sz {
-                    let display = format!("{rel_display}!{entry_name}");
-                    zip_results.push(skipped_result(
-                        &display,
+            Ok(DetectedFormat::SingleStream(codec)) => {
+                let file = match File::open(path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        return vec![unreadable_result(
+                            rel_display,
+                            path,
+                            size_bytes,
+                            modified_unix_secs,
+                            e.to_string(),
+                        )];
+                    }
+                };
+                let decoder = match open_stream_decoder(file, codec, path) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        return vec![unreadable_result(
+                            rel_display,
+                            path,
+                            size_bytes,
+                            modified_unix_secs,
+                            e.to_string(),
+                        )];
+                    }
+                };
+                let max_decompressed = config.max_file_size.unwrap_or(MAX_DECOMPRESSED_BYTES);
+                let res = match scan_reader(
+                    BufReader::new(std::io::Read::take(decoder, max_decompressed)),
+                    rel_display.to_string(),
+                    path.to_path_buf(),
+                    None,
+                    size_bytes,
+                    modified_unix_secs,
+                    config,
+                    cancel,
+                ) {
+                    Ok(r) => r,
+                    Err(e) => unreadable_result(
+                        rel_display,
                         path,
-                        entry_size,
+                        size_bytes,
                         modified_unix_secs,
-                        format!("over max size ({entry_size} > {max_sz})"),
-                    ));
-                    continue;
-                }
+                        e.to_string(),
+                    ),
+                };
+                return vec![res];
             }
-            let max_decompressed = config
-                .max_file_size
-                .unwrap_or(crate::io::MAX_DECOMPRESSED_BYTES);
-            let display = format!("{rel_display}!{entry_name}");
-            let res = match scan_reader(
-                BufReader::new(std::io::Read::take(entry, max_decompressed)),
-                display.clone(),
-                path.to_path_buf(),
-                Some(entry_name),
-                entry_size,
-                modified_unix_secs,
-                config,
-                cancel,
-            ) {
-                Ok(r) => r,
-                Err(e) => unreadable_result(
-                    &display,
-                    path,
-                    entry_size,
-                    modified_unix_secs,
-                    e.to_string(),
-                ),
-            };
-            zip_results.push(res);
+            Ok(DetectedFormat::Plain) | Err(_) => {}
         }
-        return zip_results;
-    }
-
-    // SCAN-9: Transparent streaming .gz decompression.
-    if config.scan_archives && ext.eq_ignore_ascii_case("gz") {
-        let file = match File::open(path) {
-            Ok(f) => f,
-            Err(e) => {
-                return vec![unreadable_result(
-                    rel_display,
-                    path,
-                    size_bytes,
-                    modified_unix_secs,
-                    e.to_string(),
-                )];
-            }
-        };
-        let decoder = GzDecoder::new(file);
-        let max_decompressed = config
-            .max_file_size
-            .unwrap_or(crate::io::MAX_DECOMPRESSED_BYTES);
-        let res = match scan_reader(
-            BufReader::new(std::io::Read::take(decoder, max_decompressed)),
-            rel_display.to_string(),
-            path.to_path_buf(),
-            None,
-            size_bytes,
-            modified_unix_secs,
-            config,
-            cancel,
-        ) {
-            Ok(r) => r,
-            Err(e) => unreadable_result(
-                rel_display,
-                path,
-                size_bytes,
-                modified_unix_secs,
-                e.to_string(),
-            ),
-        };
-        return vec![res];
     }
 
     // Regular file on disk.
@@ -958,6 +922,322 @@ fn scan_candidate_file(
         ),
     };
     vec![res]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_archive_entry<R: std::io::Read>(
+    reader: R,
+    path: &Path,
+    rel_display: &str,
+    entry_name: String,
+    entry_size: u64,
+    modified_unix_secs: Option<i64>,
+    config: &DirectoryScanConfig,
+    ext_globset: &GlobSet,
+    exclude_globset: &GlobSet,
+    cancel: &AtomicBool,
+    total_decompressed: &mut u64,
+) -> Option<FileScanResult> {
+    let entry_base = Path::new(&entry_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&entry_name);
+
+    if exclude_globset.is_match(&entry_name) || !matches_extension_filter(entry_base, ext_globset) {
+        return None;
+    }
+
+    let display = format!("{rel_display}!{entry_name}");
+    if let Some(max_sz) = config.max_file_size {
+        if entry_size > max_sz {
+            return Some(skipped_result(
+                &display,
+                path,
+                entry_size,
+                modified_unix_secs,
+                format!("over max size ({entry_size} > {max_sz})"),
+            ));
+        }
+    }
+
+    let remaining_budget = MAX_TOTAL_ARCHIVE_DECOMPRESSED_BYTES.saturating_sub(*total_decompressed);
+    if remaining_budget == 0 {
+        return Some(skipped_result(
+            &display,
+            path,
+            entry_size,
+            modified_unix_secs,
+            format!(
+                "archive total decompression limit ({MAX_TOTAL_ARCHIVE_DECOMPRESSED_BYTES} bytes) reached"
+            ),
+        ));
+    }
+
+    let max_decompressed = config
+        .max_file_size
+        .unwrap_or(MAX_DECOMPRESSED_BYTES)
+        .min(remaining_budget);
+
+    let res = match scan_reader(
+        BufReader::new(std::io::Read::take(reader, max_decompressed)),
+        display.clone(),
+        path.to_path_buf(),
+        Some(entry_name),
+        entry_size,
+        modified_unix_secs,
+        config,
+        cancel,
+    ) {
+        Ok(r) => {
+            *total_decompressed = total_decompressed.saturating_add(r.size_bytes);
+            r
+        }
+        Err(e) => unreadable_result(
+            &display,
+            path,
+            entry_size,
+            modified_unix_secs,
+            e.to_string(),
+        ),
+    };
+    Some(res)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_zip_archive(
+    path: &Path,
+    rel_display: &str,
+    size_bytes: u64,
+    modified_unix_secs: Option<i64>,
+    config: &DirectoryScanConfig,
+    ext_globset: &GlobSet,
+    exclude_globset: &GlobSet,
+    cancel: &AtomicBool,
+) -> Vec<FileScanResult> {
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            return vec![unreadable_result(
+                rel_display,
+                path,
+                size_bytes,
+                modified_unix_secs,
+                e.to_string(),
+            )];
+        }
+    };
+    let mut archive = match ZipArchive::new(file) {
+        Ok(a) => a,
+        Err(e) => {
+            return vec![unreadable_result(
+                rel_display,
+                path,
+                size_bytes,
+                modified_unix_secs,
+                e.to_string(),
+            )];
+        }
+    };
+
+    let mut results = Vec::new();
+    let mut total_decompressed = 0u64;
+    for i in 0..archive.len() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(entry) = archive.by_index(i) else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let entry_name = entry.name().replace('\\', "/");
+        let entry_size = entry.size();
+        if let Some(res) = scan_archive_entry(
+            entry,
+            path,
+            rel_display,
+            entry_name,
+            entry_size,
+            modified_unix_secs,
+            config,
+            ext_globset,
+            exclude_globset,
+            cancel,
+            &mut total_decompressed,
+        ) {
+            results.push(res);
+        }
+    }
+    results
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_tar_archive(
+    path: &Path,
+    codec: crate::io::CompressionCodec,
+    rel_display: &str,
+    size_bytes: u64,
+    modified_unix_secs: Option<i64>,
+    config: &DirectoryScanConfig,
+    ext_globset: &GlobSet,
+    exclude_globset: &GlobSet,
+    cancel: &AtomicBool,
+) -> Vec<FileScanResult> {
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            return vec![unreadable_result(
+                rel_display,
+                path,
+                size_bytes,
+                modified_unix_secs,
+                e.to_string(),
+            )];
+        }
+    };
+    let stream = match open_stream_decoder(file, codec, path) {
+        Ok(s) => s,
+        Err(e) => {
+            return vec![unreadable_result(
+                rel_display,
+                path,
+                size_bytes,
+                modified_unix_secs,
+                e.to_string(),
+            )];
+        }
+    };
+    let mut archive = TarArchive::new(stream);
+    let entries = match archive.entries() {
+        Ok(it) => it,
+        Err(e) => {
+            return vec![unreadable_result(
+                rel_display,
+                path,
+                size_bytes,
+                modified_unix_secs,
+                e.to_string(),
+            )];
+        }
+    };
+
+    let mut results = Vec::new();
+    let mut total_decompressed = 0u64;
+    for entry_res in entries {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(e) => {
+                results.push(unreadable_result(
+                    rel_display,
+                    path,
+                    size_bytes,
+                    modified_unix_secs,
+                    e.to_string(),
+                ));
+                break;
+            }
+        };
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let entry_name = match entry.path() {
+            Ok(p) => p.to_string_lossy().replace('\\', "/"),
+            Err(e) => {
+                results.push(unreadable_result(
+                    rel_display,
+                    path,
+                    size_bytes,
+                    modified_unix_secs,
+                    e.to_string(),
+                ));
+                continue;
+            }
+        };
+        let entry_size = entry.header().size().unwrap_or(0);
+        if let Some(res) = scan_archive_entry(
+            entry,
+            path,
+            rel_display,
+            entry_name,
+            entry_size,
+            modified_unix_secs,
+            config,
+            ext_globset,
+            exclude_globset,
+            cancel,
+            &mut total_decompressed,
+        ) {
+            results.push(res);
+        }
+    }
+    results
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_7z_archive(
+    path: &Path,
+    rel_display: &str,
+    size_bytes: u64,
+    modified_unix_secs: Option<i64>,
+    config: &DirectoryScanConfig,
+    ext_globset: &GlobSet,
+    exclude_globset: &GlobSet,
+    cancel: &AtomicBool,
+) -> Vec<FileScanResult> {
+    let mut archive = match SevenZReader::open(path, Password::empty()) {
+        Ok(a) => a,
+        Err(e) => {
+            return vec![unreadable_result(
+                rel_display,
+                path,
+                size_bytes,
+                modified_unix_secs,
+                e.to_string(),
+            )];
+        }
+    };
+
+    let mut results = Vec::new();
+    let mut total_decompressed = 0u64;
+    if let Err(e) = archive.for_each_entries_with_decision(|entry, reader| {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(EntryDecision::Stop);
+        }
+        if entry.is_directory() {
+            return Ok(EntryDecision::Continue);
+        }
+        let entry_name = entry.name().replace('\\', "/");
+        let entry_size = entry.size();
+        if let Some(res) = scan_archive_entry(
+            reader,
+            path,
+            rel_display,
+            entry_name,
+            entry_size,
+            modified_unix_secs,
+            config,
+            ext_globset,
+            exclude_globset,
+            cancel,
+            &mut total_decompressed,
+        ) {
+            results.push(res);
+        }
+        Ok(EntryDecision::Continue)
+    }) {
+        results.push(unreadable_result(
+            rel_display,
+            path,
+            size_bytes,
+            modified_unix_secs,
+            e.to_string(),
+        ));
+    }
+    results
 }
 
 fn aggregate_scan_report(
@@ -1320,12 +1600,14 @@ fn matches_extension_filter(file_name: &str, ext_globset: &GlobSet) -> bool {
     if ext_globset.is_match(file_name) {
         return true;
     }
-    // For `.gz` files like `msg.hl7.gz`, also match the inner stem `msg.hl7` against `*.hl7`.
-    if let Some(stem) = file_name
-        .strip_suffix(".gz")
-        .or_else(|| file_name.strip_suffix(".GZ"))
-    {
-        return ext_globset.is_match(stem);
+    // For single-stream compressed files like `msg.hl7.gz` / `.bz2` / `.xz` / `.zst`,
+    // also match the inner stem `msg.hl7` against `*.hl7`.
+    let lower = file_name.to_ascii_lowercase();
+    for suffix in [".gz", ".bz2", ".xz", ".zst"] {
+        if lower.ends_with(suffix) {
+            let stem = &file_name[..file_name.len() - suffix.len()];
+            return ext_globset.is_match(stem);
+        }
     }
     false
 }

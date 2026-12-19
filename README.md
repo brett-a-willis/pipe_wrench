@@ -14,25 +14,16 @@
 
 ## What It Does
 
-- **Split-Pane Raw & Structural Inspection**
-  - Syntax-highlighted wire view showing active delimiters, escape sequences, and `[CR]`/`[LF]` line endings.
-  - Interactive **Segment Accordion** resolving HL7 v2.5.1 / v2.8 field, component, and subcomponent names (`ROL`, `GT1-1..57`, composite types, and Z-segments) with bidirectional cursor sync.
-- **Safe Two-Way Editing**
-  - Edit fields or components inline (`F2` / double-click) and toggle **`Show Empty`** to populate missing fields without counting pipes.
-  - Preview decoded escapes (`\*`), insert or reorder segments, and undo/redo every change (`Ctrl+Z` / `Ctrl+Y`).
-  - Lossless raw-byte preservation on all unmodified messages.
-- **Fast Multi-Message Filtering**
-  - Filter large logs in one row with stacked `AND`/`OR` rules and wildcard repetitions (`PID-3(*).1=123`).
-  - Full operator set (`=`, `!=`, `~=` contains, `=~` regex, `>`, `>=`, `<`, `<=`, and `exists`), with non-destructive export or keep-only pruning.
-- **Conversion, Batch & Report Tools**
-  - Path-targeted Find & Replace with `$1` regex capture groups, plus delimiter and line-terminator conversion.
-  - Multi-select CSV/JSON report builder and one-click Base64/`ED` attachment extraction (`OBX-5` PDF, RTF, PNG, JPEG).
-  - Deterministic PHI de-identification (`File -> Export Synthetic (Scrub PHI)...` / `Edit -> Scrub PHI in Loaded Messages...`).
-- **Built-In MLLP & TLS Testing**
-  - Send and receive HL7 messages over MLLP directly from the GUI or CLI, with Original/Enhanced ACKs and optional TLS 1.2/1.3 & mTLS.
-  - Automatic outgoing `MSH-10` control-ID rewrite and `MSH-7` timestamp refresh.
-- **Single-Binary Portability**
-  - Self-contained native executables (`pipe_wrench` GUI + `pipe_wrench_cli` CLI) with a responsive layout that scales from wide monitors down to narrow windows.
+| Capability | Highlights |
+| --- | --- |
+| **Inspection** | Syntax-highlighted wire view with active delimiters, escape sequences, and line endings alongside an interactive segment tree resolving HL7 field, component, and subcomponent names with bidirectional cursor sync. |
+| **Editing** | Edit fields and components inline, populate empty fields without counting pipes, insert or reorder segments, and undo or redo changes with lossless preservation of unmodified messages. |
+| **Message Comparison** | Compare messages side by side against a baseline with inline character diffs, segment occurrence alignment, and optional filtering of volatile fields like timestamps and control IDs. |
+| **Filtering & Search** | Filter large logs with stacked boolean rules, wildcard repetitions, and comparison or regex operators, or search across files and directories with context columns and hit summaries. |
+| **Transform & Scrub** | Run path-targeted find and replace with capture groups, normalize line terminators, translate delimiters, sort by timestamp, and deterministically scrub PHI into referentially consistent synthetic messages. |
+| **Reporting & Extraction** | Build filtered CSV and JSON reports from selected fields, scan directories and archives for batch mismatches and message counts, and extract embedded Base64 or HL7 attachments. |
+| **MLLP & TLS Networking** | Send and receive HL7 messages over MLLP with configurable ACKs, optional TLS and mTLS encryption, and automatic outgoing control-ID rewrites and timestamp refreshes. |
+| **Archives & Portability** | Stream plain and compressed files or multi-entry archives directly, delivered as self-contained desktop and CLI executables with a responsive layout. |
 
 ---
 

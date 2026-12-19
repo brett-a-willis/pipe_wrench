@@ -40,7 +40,7 @@ impl From<CliTerminator> for SaveTerminator {
 /// Arguments for `pipe_wrench_cli convert` (`FS-1..FS-7`, `SORT-1`, `EDIT-9`).
 #[derive(Debug, Clone, Parser)]
 pub struct ConvertArgs {
-    /// One or more input files (`.hl7`, `.txt`, `.dat`, `.gz`, `.zip`) to convert and concatenate.
+    /// One or more input files (`.hl7`, `.txt`, `.dat`, `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, `.7z`) to convert and concatenate.
     #[arg(required = true)]
     pub files: Vec<PathBuf>,
 

@@ -55,7 +55,7 @@ pub enum CliMaxTriesAction {
 /// Arguments for `pipe_wrench_cli send` (`NET-20..NET-34`, `D-23`).
 #[derive(Debug, Clone, Parser)]
 pub struct SendArgs {
-    /// One or more input files (`.hl7`, `.txt`, `.dat`, `.gz`, `.zip`) to load and send.
+    /// One or more input files (`.hl7`, `.txt`, `.dat`, `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, `.7z`) to load and send.
     #[arg(required = true)]
     pub files: Vec<PathBuf>,
 

@@ -41,7 +41,7 @@ pub struct ScanArgs {
     #[arg(long, default_value_t = false)]
     pub no_recursive: bool,
 
-    /// Streaming decompression of `.zip` and `.gz` archives (`SCAN-9`).
+    /// Streaming decompression of `.zip`, `.gz`, `.bz2`, `.xz`, `.zst`, `.tar*`, and `.7z` archives (`SCAN-9`).
     #[arg(
         long,
         action = clap::ArgAction::Set,

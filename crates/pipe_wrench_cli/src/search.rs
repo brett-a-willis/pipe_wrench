@@ -1,6 +1,6 @@
 //! Implementation of the `pipe_wrench_cli search` subcommand (HL7-aware `grep`, `D-26`).
 //!
-//! Searches HL7 v2 files or directories (including `.gz` and `.zip`) by text/regex query
+//! Searches HL7 v2 files or directories (including `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, and `.7z`) by text/regex query
 //! and/or canonical field path (or field comparison like `OBX-5>200`), enriches each hit
 //! with context fields (`--with MSH-10,MSH-9,PID-3.1`), optionally prints the matching
 //! segment or full record, or summarizes hit counts by field path (`--summary`).
@@ -34,7 +34,7 @@ pub enum SearchOutputFormat {
 /// Arguments for `pipe_wrench_cli search` (`D-26`).
 #[derive(Debug, Clone, Parser)]
 pub struct SearchArgs {
-    /// One or more input files or directories (`.hl7`, `.txt`, `.dat`, `.gz`, `.zip`).
+    /// One or more input files or directories (`.hl7`, `.txt`, `.dat`, `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, `.7z`).
     #[arg(required = true)]
     pub inputs: Vec<PathBuf>,
 
@@ -92,8 +92,11 @@ pub struct SearchArgs {
     #[arg(long, default_value_t = false)]
     pub no_recursive: bool,
 
-    /// Comma-separated extension patterns when traversing directories (default: `txt,dat,hl7,gz,zip`).
-    #[arg(long, default_value = "txt,dat,hl7,gz,zip")]
+    /// Comma-separated extension patterns when traversing directories (default: `txt,dat,hl7,gz,bz2,xz,zst,zip,tar,tgz,tbz2,txz,tzst,7z`).
+    #[arg(
+        long,
+        default_value = "txt,dat,hl7,gz,bz2,xz,zst,zip,tar,tgz,tbz2,txz,tzst,7z"
+    )]
     pub ext: String,
 
     /// Write output to a file instead of `stdout`.

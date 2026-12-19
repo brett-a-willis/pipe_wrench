@@ -188,7 +188,13 @@ impl PipeWrenchApp {
                 dialog = dialog.add_filter(active, &[ext]);
             }
         }
-        dialog = dialog.add_filter("HL7 & Archives", &["hl7", "txt", "dat", "gz", "zip"]);
+        dialog = dialog.add_filter(
+            "HL7 & Archives",
+            &[
+                "hl7", "txt", "dat", "gz", "bz2", "xz", "zst", "zip", "tar", "tgz", "tbz2", "txz",
+                "tzst", "7z",
+            ],
+        );
         dialog.add_filter("All Files (*.*)", &["*"])
     }
 

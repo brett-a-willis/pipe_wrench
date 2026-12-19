@@ -62,10 +62,13 @@ pub use filter::{
     SearchMatch, SearchQueryOptions,
 };
 pub use io::{
-    list_zip_entries, load_file, load_file_with_limit, load_files, load_from_bytes,
-    load_zip_entries, load_zip_entries_with_limit, save_records_atomic,
-    save_selected_records_atomic, write_bytes_atomic, FileFilterList, LoadProgress,
-    MultiLoadOutput, SaveOptions, MAX_DECOMPRESSED_BYTES,
+    detect_format_by_extension, detect_format_from_magic, detect_format_with_magic,
+    is_compressed_or_archive_extension, is_multi_entry_archive, list_archive_entries,
+    list_zip_entries, load_archive_entries, load_archive_entries_with_limit, load_file,
+    load_file_with_limit, load_files, load_from_bytes, load_zip_entries,
+    load_zip_entries_with_limit, save_records_atomic, save_selected_records_atomic,
+    write_bytes_atomic, CompressionCodec, DetectedFormat, FileFilterList, LoadProgress,
+    MultiLoadOutput, SaveOptions, MAX_DECOMPRESSED_BYTES, MAX_TOTAL_ARCHIVE_DECOMPRESSED_BYTES,
 };
 pub use memory::{
     estimate_file_set_metrics, format_memory_bytes, MemoryBudget, AST_EXPANSION_FACTOR,

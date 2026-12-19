@@ -8,7 +8,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 license = "MIT"
 authors = ["Brett Willis"]
@@ -24,6 +24,11 @@ anyhow = "1"
 memchr = "2"
 encoding_rs = "0.8"
 flate2 = "1"
+bzip2-rs = "0.1"
+lzma-rs = "0.3"
+ruzstd = "0.9"
+tar = "0.4"
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["aes256", "compress", "ppmd", "util"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros"] }

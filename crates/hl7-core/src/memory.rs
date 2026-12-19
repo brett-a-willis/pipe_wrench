@@ -179,7 +179,7 @@ pub fn estimate_file_set_metrics(paths: &[PathBuf], config: ScannerConfig) -> (u
                         sum.max(meta.len())
                     })
                     .unwrap_or_else(|| meta.len().saturating_mul(10))
-            } else if ext.is_some_and(|e| e.eq_ignore_ascii_case("gz")) {
+            } else if crate::io::is_compressed_or_archive_extension(path) {
                 meta.len().saturating_mul(10)
             } else {
                 meta.len()
@@ -191,11 +191,9 @@ pub fn estimate_file_set_metrics(paths: &[PathBuf], config: ScannerConfig) -> (u
         return (total_bytes, 0, true);
     }
 
-    let any_compressed = paths.iter().any(|p| {
-        p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("gz") || e.eq_ignore_ascii_case("zip"))
-    });
+    let any_compressed = paths
+        .iter()
+        .any(|p| crate::io::is_compressed_or_archive_extension(p));
 
     if !any_compressed && total_bytes <= EXACT_COUNT_MAX_BYTES {
         let cancel = AtomicBool::new(false);

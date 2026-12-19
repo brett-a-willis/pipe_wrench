@@ -10,16 +10,21 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+bzip2-rs.workspace = true
 csv.workspace = true
 encoding_rs.workspace = true
 flate2.workspace = true
 globset.workspace = true
+lzma-rs.workspace = true
 memchr.workspace = true
 rayon.workspace = true
 regex.workspace = true
+ruzstd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sevenz-rust2.workspace = true
 sysinfo.workspace = true
+tar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 time.workspace = true

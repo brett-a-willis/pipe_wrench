@@ -796,7 +796,7 @@ fn show_empty_state_dropzone_card(ui: &mut Ui, palette: &ThemePalette) -> Detail
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(
-                            "Open an HL7 file (.hl7, .txt, .dat, .gz, .zip), paste messages from the clipboard, or start the MLLP / TLS 1.2/1.3 listener.",
+                            "Open an HL7 file (.hl7, .txt, .dat, .gz, .bz2, .xz, .zst, .zip, .tar*, .7z), paste messages from the clipboard, or start the MLLP / TLS 1.2/1.3 listener.",
                         )
                         .color(palette.muted_text),
                     );

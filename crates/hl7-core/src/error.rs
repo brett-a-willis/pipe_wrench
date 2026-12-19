@@ -74,6 +74,14 @@ pub enum IoError {
         /// Details from the zip reader.
         message: String,
     },
+    /// Failed to read or decompress an archive or compressed stream (`.tar*`, `.7z`, `.bz2`, `.xz`, `.zst`).
+    #[error("archive error for '{}': {message}", path.display())]
+    Archive {
+        /// Path of the archive or compressed file.
+        path: PathBuf,
+        /// Details from the archive/stream reader.
+        message: String,
+    },
     /// Unsupported `.Z` (LZW compress) file (FO-5, D-6).
     #[error("unsupported .Z (LZW compress) format in '{}'; decompress externally before opening", path.display())]
     UnsupportedCompressFormat {

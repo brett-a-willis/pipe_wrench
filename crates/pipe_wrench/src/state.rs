@@ -38,8 +38,9 @@ pub struct PendingInlineRawEdit {
 use hl7_core::{
     clear_segment_field, current_hl7_timestamp, detect_and_decode_attachment, diff_hl7_message_set,
     diff_hl7_messages_with_dictionary, estimate_file_set_metrics, find_search_matches_with_options,
-    format_byte_size, list_zip_entries, load_file, load_file_with_limit, load_from_bytes,
-    load_zip_entries_with_limit, replace_in_record, replace_in_single_field, save_records_atomic,
+    format_byte_size, is_compressed_or_archive_extension, is_multi_entry_archive,
+    list_archive_entries, load_archive_entries_with_limit, load_file, load_file_with_limit,
+    load_from_bytes, replace_in_record, replace_in_single_field, save_records_atomic,
     save_selected_records_atomic, summarize_matches_by_field, AttachmentSummary,
     BatchEditRecordsCmd, DeleteRecordsCmd, DeleteSegmentsCmd, Delimiters, DetectedAttachment,
     DiffOptions, Document, EditCommand, EditError, EditFieldCmd, EditOutcome, EditRecordCmd,
@@ -1857,14 +1858,11 @@ impl SessionState {
                     return;
                 }
             }
-            // Single .zip with multiple entries prompts user first (FO-4, D-5).
+            // Single multi-entry archive (.zip, .tar*, .7z) with multiple entries prompts user first (FO-4, D-5).
             if paths.len() == 1 && zip_entries_override.is_none() {
                 let p = &paths[0];
-                if p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-                {
-                    if let Ok(entries) = list_zip_entries(p) {
+                if is_multi_entry_archive(p) {
+                    if let Ok(entries) = list_archive_entries(p) {
                         if entries.len() > 1 {
                             let _ = tx.send(LoaderMessage::NeedsZipEntrySelection {
                                 zip_path: p.clone(),
@@ -1880,7 +1878,7 @@ impl SessionState {
 
             if let (1, Some(chosen_entries)) = (paths.len(), zip_entries_override) {
                 let p = &paths[0];
-                match load_zip_entries_with_limit(
+                match load_archive_entries_with_limit(
                     p,
                     Some(&chosen_entries),
                     config,
@@ -5842,17 +5840,17 @@ fn load_files_with_per_record_sources(
 /// Detect binary / non-HL7 file magic headers (`.docx`/OOXML `PK\x03\x04`, `%PDF-`, PNG/JPEG/GIF,
 /// ELF/PE/OLE2) or embedded NUL bytes (`\0`, excluding HL7 `CR NUL` segment boundaries in files).
 ///
-/// Legitimate `.zip` and `.gz` HL7 archives are permitted when opened via file path.
+/// Legitimate HL7 compressed/archive files (`.zip`, `.gz`, `.bz2`, `.xz`, `.zst`, `.tar*`, `.7z`)
+/// are permitted when opened via file path.
 pub fn detect_binary_payload(bytes: &[u8], path: Option<&std::path::Path>) -> Option<&'static str> {
+    if path.is_some_and(is_compressed_or_archive_extension) {
+        return None;
+    }
+
     let ext_lower = path
         .and_then(|p| p.extension())
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
-
-    // Allow legitimate HL7 archive files (.zip, .gz) to pass through to transparent decompression.
-    if matches!(ext_lower.as_deref(), Some("zip" | "gz")) {
-        return None;
-    }
 
     if matches!(
         ext_lower.as_deref(),

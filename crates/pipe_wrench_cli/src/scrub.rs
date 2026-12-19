@@ -17,7 +17,7 @@ use crate::filter::{check_cli_memory_budget, collect_input_files, ensure_out_not
 #[derive(Debug, Clone, Parser)]
 #[command(after_help = hl7_core::PHI_SCRUB_DISCLAIMER)]
 pub struct ScrubArgs {
-    /// One or more input files or directories (`.hl7`, `.txt`, `.dat`, `.gz`, `.zip`).
+    /// One or more input files or directories (`.hl7`, `.txt`, `.dat`, `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, `.7z`).
     #[arg(required = true)]
     pub inputs: Vec<PathBuf>,
 
@@ -39,8 +39,11 @@ pub struct ScrubArgs {
     #[arg(long, default_value_t = false)]
     pub no_recursive: bool,
 
-    /// Comma-separated extension patterns when traversing directories (default: `txt,dat,hl7,gz,zip`).
-    #[arg(long, default_value = "txt,dat,hl7,gz,zip")]
+    /// Comma-separated extension patterns when traversing directories (default: `txt,dat,hl7,gz,bz2,xz,zst,zip,tar,tgz,tbz2,txz,tzst,7z`).
+    #[arg(
+        long,
+        default_value = "txt,dat,hl7,gz,bz2,xz,zst,zip,tar,tgz,tbz2,txz,tzst,7z"
+    )]
     pub ext: String,
 
     /// Segment terminator normalization (`preserve`, `cr`, `crlf`, or `lf`).

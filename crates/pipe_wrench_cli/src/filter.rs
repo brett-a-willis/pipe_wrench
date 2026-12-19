@@ -1,6 +1,6 @@
 //! Implementation of the `pipe_wrench_cli filter` subcommand (`D-26`).
 //!
-//! Filters HL7 v2 records across input files or directories (including `.gz` and `.zip`)
+//! Filters HL7 v2 records across input files or directories (including `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, and `.7z`)
 //! using plain-text, regex, or canonical field-path comparison predicates (`=`, `!=`, `~=`,
 //! `>`, `>=`, `<`, `<=`), writing matching records atomically to `--out` (or `stdout`) or
 //! emitting `--count`. Exit codes: `0` (matched), `1` (error), `2` (0 matches).
@@ -21,7 +21,7 @@ use crate::convert::CliTerminator;
 /// Arguments for `pipe_wrench_cli filter` (`D-26`).
 #[derive(Debug, Clone, Parser)]
 pub struct FilterArgs {
-    /// One or more input files or directories (`.hl7`, `.txt`, `.dat`, `.gz`, `.zip`).
+    /// One or more input files or directories (`.hl7`, `.txt`, `.dat`, `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, `.7z`).
     #[arg(required = true)]
     pub inputs: Vec<PathBuf>,
 
@@ -56,8 +56,11 @@ pub struct FilterArgs {
     #[arg(long, default_value_t = false)]
     pub no_recursive: bool,
 
-    /// Comma-separated extension patterns when traversing directories (default: `txt,dat,hl7,gz,zip`).
-    #[arg(long, default_value = "txt,dat,hl7,gz,zip")]
+    /// Comma-separated extension patterns when traversing directories (default: `txt,dat,hl7,gz,bz2,xz,zst,zip,tar,tgz,tbz2,txz,tzst,7z`).
+    #[arg(
+        long,
+        default_value = "txt,dat,hl7,gz,bz2,xz,zst,zip,tar,tgz,tbz2,txz,tzst,7z"
+    )]
     pub ext: String,
 
     /// Segment terminator normalization (`preserve`, `cr`, `crlf`, or `lf`).
@@ -207,11 +210,20 @@ fn matches_ext(path: &Path, allow_all: bool, allowed_exts: &[String]) -> bool {
     if allow_all || allowed_exts.is_empty() {
         return true;
     }
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    let lower = ext.to_ascii_lowercase();
-    allowed_exts.iter().any(|a| a == &lower)
+    let file_name_lower = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let ext_lower = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+
+    allowed_exts.iter().any(|a| {
+        ext_lower.as_deref() == Some(a.as_str())
+            || (a.contains('.') && file_name_lower.ends_with(&format!(".{a}")))
+    })
 }
 
 /// Execute `pipe_wrench_cli filter`, returning `(output_bytes, exit_code)` where exit code is

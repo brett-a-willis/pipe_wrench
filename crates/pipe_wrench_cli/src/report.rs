@@ -57,7 +57,7 @@ impl From<CliExportEncoding> for ExportEncoding {
 /// Arguments for `pipe_wrench_cli report` (`RPT-1..RPT-9`, `SORT-3`, `SORT-4`).
 #[derive(Debug, Clone, Parser)]
 pub struct ReportArgs {
-    /// One or more input files (`.hl7`, `.txt`, `.dat`, `.gz`, `.zip`) to extract from.
+    /// One or more input files (`.hl7`, `.txt`, `.dat`, `.gz`, `.bz2`, `.xz`, `.zst`, `.zip`, `.tar*`, `.7z`) to extract from.
     #[arg(required = true)]
     pub files: Vec<PathBuf>,
 
