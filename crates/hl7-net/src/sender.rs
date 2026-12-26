@@ -229,10 +229,10 @@ impl SenderStateMachine {
 
         if self.current_index >= self.total_records {
             NextAction::Done
-        } else if self.profile.delay_between_records_seconds > 0.0 {
-            NextAction::Delay(Duration::from_secs_f64(
-                self.profile.delay_between_records_seconds,
-            ))
+        } else if let Some(dur) =
+            finite_positive_duration(self.profile.delay_between_records_seconds)
+        {
+            NextAction::Delay(dur)
         } else {
             NextAction::AdvanceToNext
         }
@@ -247,10 +247,10 @@ impl SenderStateMachine {
             self.current_index += 1;
             if self.current_index >= self.total_records {
                 return NextAction::Done;
-            } else if self.profile.delay_between_records_seconds > 0.0 {
-                return NextAction::Delay(Duration::from_secs_f64(
-                    self.profile.delay_between_records_seconds,
-                ));
+            } else if let Some(dur) =
+                finite_positive_duration(self.profile.delay_between_records_seconds)
+            {
+                return NextAction::Delay(dur);
             } else {
                 return NextAction::AdvanceToNext;
             }
@@ -271,10 +271,10 @@ impl SenderStateMachine {
                     self.current_index += 1;
                     if self.current_index >= self.total_records {
                         NextAction::Done
-                    } else if self.profile.delay_between_records_seconds > 0.0 {
-                        NextAction::Delay(Duration::from_secs_f64(
-                            self.profile.delay_between_records_seconds,
-                        ))
+                    } else if let Some(dur) =
+                        finite_positive_duration(self.profile.delay_between_records_seconds)
+                    {
+                        NextAction::Delay(dur)
                     } else {
                         NextAction::AdvanceToNext
                     }
@@ -404,8 +404,14 @@ impl ClientFramedStream {
 
     fn drain_read_buffer(&mut self) -> Vec<u8> {
         let buf = match self {
-            Self::Plain { framed, .. } => framed.read_buffer_mut(),
-            Self::Tls { framed, .. } => framed.read_buffer_mut(),
+            Self::Plain { framed, .. } => {
+                framed.codec_mut().reset_scan();
+                framed.read_buffer_mut()
+            }
+            Self::Tls { framed, .. } => {
+                framed.codec_mut().reset_scan();
+                framed.read_buffer_mut()
+            }
         };
         if buf.is_empty() {
             Vec::new()
@@ -432,7 +438,7 @@ impl ClientFramedStream {
 /// Establish a plaintext TCP or TLS 1.2/1.3 MLLP connection with connect timeout (NET-23, NET-34).
 async fn connect_client_stream(profile: &SenderProfile) -> Result<ClientFramedStream, NetError> {
     let addr = format!("{}:{}", profile.host, profile.port);
-    let connect_dur = Duration::from_secs_f64(profile.connect_timeout_seconds.max(0.1));
+    let connect_dur = finite_timeout_duration(profile.connect_timeout_seconds, 0.1, 10.0);
 
     let tcp = match timeout(connect_dur, TcpStream::connect(&addr)).await {
         Ok(Ok(s)) => s,
@@ -498,22 +504,22 @@ pub async fn run_sender(
     let mut paused = false;
 
     let _ = event_tx.send(SenderEvent::StateChanged(SenderState::Connecting));
-    let mut stream = match connect_or_cancel(&profile, &mut cmd_rx, &event_tx).await {
+    let mut stream = match connect_or_cancel(&profile, &mut paused, &mut cmd_rx, &event_tx).await {
         Ok(Some(s)) => s,
-        Ok(None) => return Ok(()),
-        Err(e) => return Err(e),
+        Ok(None) => {
+            finish_idle(&sm, &event_tx);
+            return Ok(());
+        }
+        Err(e) => {
+            finish_idle(&sm, &event_tx);
+            return Err(e);
+        }
     };
 
-    if profile.delay_after_connect_seconds > 0.0 {
+    if let Some(delay_dur) = finite_positive_duration(profile.delay_after_connect_seconds) {
         let _ = event_tx.send(SenderEvent::StateChanged(SenderState::DelayAfterConnect));
-        if wait_delay_or_cmd(
-            Duration::from_secs_f64(profile.delay_after_connect_seconds),
-            &mut paused,
-            &mut cmd_rx,
-            &event_tx,
-        )
-        .await
-        {
+        if wait_delay_or_cmd(delay_dur, &mut paused, &mut cmd_rx, &event_tx).await {
+            finish_idle(&sm, &event_tx);
             return Ok(());
         }
     }
@@ -570,6 +576,7 @@ pub async fn run_sender(
         let configured_host =
             (profile.host != peer_addr.ip().to_string()).then(|| profile.host.clone());
 
+        let prev_skipped = sm.skipped_count();
         let skip_ack_by_msh = profile.respect_ack_modes && msh_suppresses_ack(&outgoing_bytes);
         let next_action = if !profile.wait_for_ack || skip_ack_by_msh {
             let outcome = if skip_ack_by_msh {
@@ -589,7 +596,7 @@ pub async fn run_sender(
             sm.on_ack_received()
         } else {
             let _ = event_tx.send(SenderEvent::StateChanged(SenderState::WaitingForAck));
-            let wait_dur = Duration::from_secs_f64(profile.ack_wait_seconds.max(0.05));
+            let wait_dur = finite_timeout_duration(profile.ack_wait_seconds, 0.05, 10.0);
 
             enum WaitOutcome {
                 Frame(Option<Result<InboundFrame, NetError>>),
@@ -846,6 +853,27 @@ pub async fn run_sender(
             }
         };
 
+        if sm.skipped_count() > prev_skipped {
+            let _ = event_tx.send(SenderEvent::RecordSkipped {
+                record_index: rec_idx,
+                reason: "Skipped per retry policy".to_string(),
+            });
+        }
+
+        // Terminal actions complete immediately without blocking on a pending Pause.
+        match next_action {
+            NextAction::CloseAndStop(msg) => {
+                let _ = event_tx.send(SenderEvent::StatusMessage(msg.clone()));
+                finish_idle(&sm, &event_tx);
+                return Err(NetError::Io(msg));
+            }
+            NextAction::Done => {
+                finish_idle(&sm, &event_tx);
+                return Ok(());
+            }
+            _ => {}
+        }
+
         // Check if Pause was requested while in-flight before taking the next action.
         if paused && wait_while_paused(&mut paused, &mut cmd_rx, &event_tx).await {
             finish_idle(&sm, &event_tx);
@@ -853,13 +881,7 @@ pub async fn run_sender(
         }
 
         match next_action {
-            NextAction::ResendRecord | NextAction::AdvanceToNext => {}
-            NextAction::SkipRecord => {
-                let _ = event_tx.send(SenderEvent::RecordSkipped {
-                    record_index: rec_idx,
-                    reason: "Skipped per retry policy".to_string(),
-                });
-            }
+            NextAction::ResendRecord | NextAction::AdvanceToNext | NextAction::SkipRecord => {}
             NextAction::ResetConnectionAndResend => {
                 let _ = event_tx.send(SenderEvent::StateChanged(SenderState::Reconnecting));
                 let _ = event_tx.send(SenderEvent::ConnectionReset {
@@ -867,28 +889,24 @@ pub async fn run_sender(
                     reset_count: sm.reset_count(),
                 });
                 drop(stream);
-                stream = match connect_or_cancel(&profile, &mut cmd_rx, &event_tx).await {
-                    Ok(Some(s)) => s,
-                    Ok(None) => {
-                        finish_idle(&sm, &event_tx);
-                        return Ok(());
-                    }
-                    Err(e) => {
-                        finish_idle(&sm, &event_tx);
-                        return Err(e);
-                    }
-                };
-                if profile.delay_after_connect_seconds > 0.0 {
+                stream =
+                    match connect_or_cancel(&profile, &mut paused, &mut cmd_rx, &event_tx).await {
+                        Ok(Some(s)) => s,
+                        Ok(None) => {
+                            finish_idle(&sm, &event_tx);
+                            return Ok(());
+                        }
+                        Err(e) => {
+                            finish_idle(&sm, &event_tx);
+                            return Err(e);
+                        }
+                    };
+                if let Some(delay_dur) =
+                    finite_positive_duration(profile.delay_after_connect_seconds)
+                {
                     let _ =
                         event_tx.send(SenderEvent::StateChanged(SenderState::DelayAfterConnect));
-                    if wait_delay_or_cmd(
-                        Duration::from_secs_f64(profile.delay_after_connect_seconds),
-                        &mut paused,
-                        &mut cmd_rx,
-                        &event_tx,
-                    )
-                    .await
-                    {
+                    if wait_delay_or_cmd(delay_dur, &mut paused, &mut cmd_rx, &event_tx).await {
                         finish_idle(&sm, &event_tx);
                         return Ok(());
                     }
@@ -901,21 +919,14 @@ pub async fn run_sender(
                     return Ok(());
                 }
             }
-            NextAction::CloseAndStop(msg) => {
-                let _ = event_tx.send(SenderEvent::StatusMessage(msg.clone()));
-                finish_idle(&sm, &event_tx);
-                return Err(NetError::Io(msg));
-            }
-            NextAction::Done => {
-                finish_idle(&sm, &event_tx);
-                return Ok(());
-            }
+            NextAction::CloseAndStop(_) | NextAction::Done => unreachable!(),
         }
     }
 }
 
 async fn connect_or_cancel(
     profile: &SenderProfile,
+    paused: &mut bool,
     cmd_rx: &mut mpsc::UnboundedReceiver<SenderCommand>,
     event_tx: &mpsc::UnboundedSender<SenderEvent>,
 ) -> Result<Option<ClientFramedStream>, NetError> {
@@ -924,10 +935,10 @@ async fn connect_or_cancel(
     loop {
         tokio::select! {
             cmd = cmd_rx.recv() => {
-                if matches!(cmd, Some(SenderCommand::Stop) | None) {
-                    let _ = event_tx.send(SenderEvent::StateChanged(SenderState::Idle));
-                    let _ = event_tx.send(SenderEvent::Finished { sent: 0, skipped: 0 });
-                    return Ok(None);
+                match cmd {
+                    Some(SenderCommand::Stop) | None => return Ok(None),
+                    Some(SenderCommand::Pause) => *paused = true,
+                    Some(SenderCommand::Resume) => *paused = false,
                 }
             }
             res = &mut connect_fut => {
@@ -935,7 +946,6 @@ async fn connect_or_cancel(
                     Ok(s) => Ok(Some(s)),
                     Err(e) => {
                         let _ = event_tx.send(SenderEvent::StatusMessage(e.to_string()));
-                        let _ = event_tx.send(SenderEvent::StateChanged(SenderState::Idle));
                         Err(e)
                     }
                 };
@@ -996,6 +1006,24 @@ fn finish_idle(sm: &SenderStateMachine, event_tx: &mpsc::UnboundedSender<SenderE
         sent: sm.sent_count(),
         skipped: sm.skipped_count(),
     });
+}
+
+fn finite_positive_duration(secs: f64) -> Option<Duration> {
+    if secs.is_finite() && secs > 0.0 {
+        Duration::try_from_secs_f64(secs).ok()
+    } else {
+        None
+    }
+}
+
+fn finite_timeout_duration(secs: f64, min_secs: f64, fallback_secs: f64) -> Duration {
+    let clamped = if secs.is_finite() {
+        secs.max(min_secs)
+    } else {
+        fallback_secs.max(min_secs)
+    };
+    Duration::try_from_secs_f64(clamped)
+        .unwrap_or_else(|_| Duration::from_secs_f64(fallback_secs.max(min_secs)))
 }
 
 fn payload_starts_with_hl7_header(payload: &[u8]) -> bool {

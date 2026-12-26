@@ -405,7 +405,7 @@ impl PipeWrenchApp {
             && self.state.selected_records.len() <= 1
             && !self.state.record_jump_active
             && !ctx.wants_keyboard_input()
-            && ctx.input(|i| i.key_pressed(Key::Escape))
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
             self.state.clear_filter(&self.settings);
         }
@@ -1378,7 +1378,7 @@ impl PipeWrenchApp {
                         }
                         if ui.button("Discard").clicked() {
                             self.state.pending_unsaved_action = None;
-                            self.state.undo_stack.mark_saved();
+                            self.state.discard_unsaved_changes();
                             self.complete_pending_unsaved_action(pending, ctx);
                         }
                         if ui.button("Cancel").clicked() {

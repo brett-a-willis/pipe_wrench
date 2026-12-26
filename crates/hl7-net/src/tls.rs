@@ -57,46 +57,48 @@ pub fn build_tls_acceptor(config: &ListenerTlsConfig) -> Result<TlsAcceptor, Net
 pub fn build_tls_connector(config: &SenderTlsConfig) -> Result<TlsConnector, NetError> {
     let mut roots = RootCertStore::empty();
 
-    if let Some(custom_ca) = &config.custom_ca_path {
-        let ca_certs = load_certs_from_pem(custom_ca)?;
-        for c in ca_certs {
-            roots
-                .add(c)
-                .map_err(|e| NetError::Io(format!("Failed adding custom CA: {e}")))?;
-        }
-    } else if !config.allow_invalid_certificates {
-        // Load standard PEM trust store from SSL_CERT_FILE or common OS bundle paths.
-        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(env_path) = std::env::var("SSL_CERT_FILE") {
-            if !env_path.is_empty() {
-                candidates.push(std::path::PathBuf::from(env_path));
+    if !config.allow_invalid_certificates {
+        if let Some(custom_ca) = &config.custom_ca_path {
+            let ca_certs = load_certs_from_pem(custom_ca)?;
+            for c in ca_certs {
+                roots
+                    .add(c)
+                    .map_err(|e| NetError::Io(format!("Failed adding custom CA: {e}")))?;
             }
-        }
-        for path in [
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/etc/pki/tls/certs/ca-bundle.crt",
-            "/etc/ssl/cert.pem",
-            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
-        ] {
-            candidates.push(std::path::PathBuf::from(path));
-        }
-        for path in candidates {
-            if path.is_file() {
-                if let Ok(certs) = load_certs_from_pem(&path) {
-                    for c in certs {
-                        let _ = roots.add(c);
-                    }
-                    if !roots.is_empty() {
-                        break;
+        } else {
+            // Load standard PEM trust store from SSL_CERT_FILE or common OS bundle paths.
+            let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+            if let Ok(env_path) = std::env::var("SSL_CERT_FILE") {
+                if !env_path.is_empty() {
+                    candidates.push(std::path::PathBuf::from(env_path));
+                }
+            }
+            for path in [
+                "/etc/ssl/certs/ca-certificates.crt",
+                "/etc/pki/tls/certs/ca-bundle.crt",
+                "/etc/ssl/cert.pem",
+                "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+            ] {
+                candidates.push(std::path::PathBuf::from(path));
+            }
+            for path in candidates {
+                if path.is_file() {
+                    if let Ok(certs) = load_certs_from_pem(&path) {
+                        for c in certs {
+                            let _ = roots.add(c);
+                        }
+                        if !roots.is_empty() {
+                            break;
+                        }
                     }
                 }
             }
-        }
-        if roots.is_empty() {
-            return Err(NetError::Io(
-                "No trusted CA certificates loaded; supply a custom CA bundle (--ca-cert) or set SSL_CERT_FILE, or enable allow_invalid_certificates for local testing."
-                    .to_string(),
-            ));
+            if roots.is_empty() {
+                return Err(NetError::Io(
+                    "No trusted CA certificates loaded; supply a custom CA bundle (--ca-cert) or set SSL_CERT_FILE, or enable allow_invalid_certificates for local testing."
+                        .to_string(),
+                ));
+            }
         }
     }
 
@@ -169,7 +171,12 @@ pub fn build_tls_connector(config: &SenderTlsConfig) -> Result<TlsConnector, Net
                 .with_client_auth_cert(certs, key)
                 .map_err(|e| NetError::Io(format!("Failed configuring mTLS client cert: {e}")))?
         }
-        _ => client_config.with_no_client_auth(),
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(NetError::Io(
+                "Both client_cert_path and client_key_path must be configured for mTLS".to_string(),
+            ));
+        }
+        (None, None) => client_config.with_no_client_auth(),
     };
 
     Ok(TlsConnector::from(Arc::new(client_config)))

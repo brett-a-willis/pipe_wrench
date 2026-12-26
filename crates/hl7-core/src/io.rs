@@ -91,7 +91,9 @@ impl FileFilterList {
             .position(|existing| existing.eq_ignore_ascii_case(pattern))
         {
             self.patterns.remove(pos);
-            if self.active_index >= self.patterns.len() && !self.patterns.is_empty() {
+            if pos < self.active_index {
+                self.active_index -= 1;
+            } else if self.active_index >= self.patterns.len() && !self.patterns.is_empty() {
                 self.active_index = self.patterns.len() - 1;
             }
             true
@@ -316,6 +318,9 @@ impl Read for XzReader {
                 std::io::ErrorKind::InvalidData,
                 msg.clone(),
             ));
+        }
+        if buf.is_empty() {
+            return Ok(0);
         }
         let Some(pipe) = self.pipe.as_mut() else {
             return Ok(0);

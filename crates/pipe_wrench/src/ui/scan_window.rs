@@ -274,6 +274,7 @@ impl DirectoryScanWindowState {
                     SortDirection::Descending => ord.reverse(),
                 }
             });
+            self.selected_rows.clear();
         }
     }
 

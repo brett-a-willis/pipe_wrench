@@ -250,6 +250,7 @@ pub struct Record {
     source_terminator: SourceTerminator,
     edited: bool,
     flags: RecordFlags,
+    source_path: Option<std::sync::Arc<std::path::PathBuf>>,
     index: OnceLock<SegmentIndex>,
 }
 
@@ -262,6 +263,7 @@ impl Clone for Record {
             source_terminator: self.source_terminator,
             edited: self.edited,
             flags: self.flags,
+            source_path: self.source_path.clone(),
             index: OnceLock::new(),
         }
     }
@@ -283,6 +285,7 @@ impl Record {
             source_terminator,
             edited: false,
             flags,
+            source_path: None,
             index: OnceLock::new(),
         }
     }
@@ -320,6 +323,16 @@ impl Record {
     /// Non-fatal record flags.
     pub fn flags(&self) -> RecordFlags {
         self.flags
+    }
+
+    /// Optional originating file path metadata attached to this record.
+    pub fn source_path(&self) -> Option<&std::path::PathBuf> {
+        self.source_path.as_deref()
+    }
+
+    /// Attach or clear originating file path metadata on this record.
+    pub fn set_source_path(&mut self, path: Option<std::sync::Arc<std::path::PathBuf>>) {
+        self.source_path = path;
     }
 
     /// Lazily builds and caches the [`SegmentIndex`] on first access (NFR-2).

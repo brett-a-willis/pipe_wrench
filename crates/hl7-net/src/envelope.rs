@@ -185,6 +185,11 @@ impl MllpCodec {
     pub fn max_frame_bytes(&self) -> usize {
         self.max_frame_bytes
     }
+
+    /// Reset the incremental terminator scan offset after clearing the read buffer externally.
+    pub fn reset_scan(&mut self) {
+        self.scan_offset = 0;
+    }
 }
 
 impl Encoder<&[u8]> for MllpCodec {

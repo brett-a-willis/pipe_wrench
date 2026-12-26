@@ -279,11 +279,7 @@ pub fn show_record_list(
     let mut drag_drop_pair: Option<(usize, usize)> = None;
     let mut action = RecordListAction::None;
 
-    let modal_blocking = state.modal_alert.is_some()
-        || state.delete_confirm_dialog.is_some()
-        || state.about_open
-        || state.preferences_open
-        || state.shortcuts_help_open;
+    let modal_blocking = state.has_blocking_modal();
     let can_handle_shortcuts =
         !ui.ctx().wants_keyboard_input() && !state.record_jump_active && !modal_blocking;
 

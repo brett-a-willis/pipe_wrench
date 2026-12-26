@@ -358,6 +358,16 @@ impl EditCommand for ReorderRecordsCmd {
                 len: n,
             });
         }
+        let mut seen = vec![false; n];
+        for &orig_idx in &self.permutation {
+            if orig_idx >= n || seen[orig_idx] {
+                return Err(EditError::RecordOutOfBounds {
+                    index: orig_idx,
+                    len: n,
+                });
+            }
+            seen[orig_idx] = true;
+        }
         let mut slots: Vec<Option<Record>> = doc.records.drain(..).map(Some).collect();
         for &orig_idx in &self.permutation {
             if let Some(rec) = slots.get_mut(orig_idx).and_then(Option::take) {
@@ -1285,8 +1295,11 @@ impl EditCommand for ChangeDelimitersCmd {
                 idx += 1;
             }
 
+            let update_delims = !is_header || old_bytes.len() >= 8;
             let _ = rec.replace_all_bytes(updated);
-            rec.set_delimiters(new_delims);
+            if update_delims {
+                rec.set_delimiters(new_delims);
+            }
             self.total_replacements += count;
         }
 

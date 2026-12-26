@@ -892,6 +892,40 @@ impl SessionState {
             || self.editing_field_baseline.is_some()
     }
 
+    /// Clear all dirty markers and uncommitted inline edits when the user chooses Discard.
+    pub fn discard_unsaved_changes(&mut self) {
+        self.cancel_inline_field_edit();
+        self.pending_inline_raw_edit = None;
+        self.dirty_override = false;
+        self.undo_stack.mark_saved();
+    }
+
+    /// Returns `true` when any modal dialog is open and should block pane keyboard shortcuts.
+    pub fn has_blocking_modal(&self) -> bool {
+        self.modal_alert.is_some()
+            || self.delete_confirm_dialog.is_some()
+            || self.about_open
+            || self.preferences_open
+            || self.shortcuts_help_open
+            || self.pending_non_hl7_paths.is_some()
+            || self.pending_zip_picker.is_some()
+            || self.pending_unsaved_action.is_some()
+            || self.memory_guardrail_dialog.is_some()
+            || self.pending_no_hl7_paths.is_some()
+            || self.edit_record_dialog.is_some()
+            || self.edit_segment_dialog.is_some()
+            || self.insert_segment_dialog.is_some()
+            || self.edit_field_dialog.is_some()
+            || self.assign_field_dialog.is_some()
+            || self.replace_dialog.is_some()
+            || self.change_delimiters_dialog.is_some()
+            || self.scrub_phi_dialog.is_some()
+            || self.unique_values_modal.is_some()
+            || self.compare_modal.is_some()
+            || self.sort_records_dialog.is_some()
+            || self.undo_warning.is_some()
+    }
+
     /// Replace the document with `records` from `source`, rebuilding summaries and selecting record 0.
     pub fn set_records(
         &mut self,
@@ -907,14 +941,36 @@ impl SessionState {
     /// Replace the document with `records` and per-record source file metadata (`D-28`).
     pub fn set_records_with_sources(
         &mut self,
-        records: Vec<Record>,
+        mut records: Vec<Record>,
         record_sources: Vec<Option<PathBuf>>,
         source: DataSource,
         settings: &AppSettings,
     ) {
+        let mut last_arc: Option<std::sync::Arc<PathBuf>> = None;
+        for (idx, rec) in records.iter_mut().enumerate() {
+            let src = record_sources.get(idx).and_then(|opt| opt.as_ref());
+            let arc = match src {
+                Some(p) => {
+                    if last_arc.as_deref() == Some(p) {
+                        last_arc.clone()
+                    } else {
+                        let created = std::sync::Arc::new(p.clone());
+                        last_arc = Some(created.clone());
+                        Some(created)
+                    }
+                }
+                None => None,
+            };
+            rec.set_source_path(arc);
+        }
         self.summaries = records.iter().map(Record::summary).collect();
         self.doc = Document::from_records(records);
-        self.record_sources = record_sources;
+        self.record_sources = self
+            .doc
+            .records
+            .iter()
+            .map(|r| r.source_path().cloned())
+            .collect();
         self.undo_stack.clear();
         self.undo_stack.mark_saved();
         self.dirty_override = false;
@@ -967,14 +1023,29 @@ impl SessionState {
     ) {
         let was_empty = self.doc.is_empty();
         let added_any = !records.is_empty();
-        for rec in records {
+        let mut last_arc: Option<std::sync::Arc<PathBuf>> = None;
+        for (idx, mut rec) in records.into_iter().enumerate() {
+            let src = record_sources.get(idx).and_then(|opt| opt.as_ref());
+            let arc = match src {
+                Some(p) => {
+                    if last_arc.as_deref() == Some(p) {
+                        last_arc.clone()
+                    } else {
+                        let created = std::sync::Arc::new(p.clone());
+                        last_arc = Some(created.clone());
+                        Some(created)
+                    }
+                }
+                None => None,
+            };
+            rec.set_source_path(arc);
             self.summaries.push(rec.summary());
+            self.record_sources.push(rec.source_path().cloned());
             self.doc.records.push(rec);
         }
         if added_any {
             self.dirty_override = true;
         }
-        self.record_sources.extend(record_sources);
         if was_empty {
             self.source = source;
         } else {
@@ -2270,7 +2341,6 @@ impl SessionState {
         if self.source == DataSource::Empty {
             self.source = DataSource::Clipboard;
         }
-        self.record_sources.resize(self.doc.len(), None);
         self.selected_records.clear();
         self.selected_records.insert(insert_idx);
         self.selected_record = Some(insert_idx);
@@ -2315,7 +2385,6 @@ impl SessionState {
             format!("Insert Message #{}", insert_idx + 1),
         ));
         self.execute_command(cmd, settings)?;
-        self.record_sources.resize(self.doc.len(), None);
         self.selected_records.clear();
         self.selected_records.insert(insert_idx);
         self.selected_record = Some(insert_idx);
@@ -2360,7 +2429,6 @@ impl SessionState {
             format!("Duplicate {count} Message(s)"),
         ));
         self.execute_command(cmd, settings)?;
-        self.record_sources.resize(self.doc.len(), None);
         self.selected_records = (insert_idx..insert_idx + count).collect();
         self.selected_record = Some(insert_idx);
         self.selection_anchor_record = Some(insert_idx);
@@ -3423,6 +3491,7 @@ impl SessionState {
         cmd: Box<dyn EditCommand>,
         settings: &AppSettings,
     ) -> Result<EditOutcome, EditError> {
+        self.cancel_inline_field_edit();
         let _ = self.flush_pending_inline_raw_edit(settings);
         self.execute_command_internal(cmd, settings, true)
     }
@@ -3442,6 +3511,12 @@ impl SessionState {
             self.undo_warning = Some(w);
         }
         self.summaries = self.doc.records.iter().map(Record::summary).collect();
+        self.record_sources = self
+            .doc
+            .records
+            .iter()
+            .map(|r| r.source_path().cloned())
+            .collect();
         self.recompute_filter_if_active();
         self.invalidate_search();
         if reset_inline_editor {
@@ -3461,6 +3536,7 @@ impl SessionState {
 
     /// Undo the most recent edit command and restore selection (EDIT-1, EDIT-11).
     pub fn undo(&mut self, settings: &AppSettings) -> Result<Option<EditOutcome>, EditError> {
+        self.cancel_inline_field_edit();
         let _ = self.flush_pending_inline_raw_edit(settings);
         let prior_addr = self.selected_field_address().map(|(_, _, a)| a);
         let desc = self.undo_stack.undo_description().unwrap_or_default();
@@ -3471,6 +3547,12 @@ impl SessionState {
             self.is_sorted = false;
         }
         self.summaries = self.doc.records.iter().map(Record::summary).collect();
+        self.record_sources = self
+            .doc
+            .records
+            .iter()
+            .map(|r| r.source_path().cloned())
+            .collect();
         self.recompute_filter_if_active();
         self.invalidate_search();
         let hint = outcome.selection_hint.clone().map(|mut h| {
@@ -3486,6 +3568,7 @@ impl SessionState {
 
     /// Redo the most recently undone edit command and restore selection (EDIT-1, EDIT-11).
     pub fn redo(&mut self, settings: &AppSettings) -> Result<Option<EditOutcome>, EditError> {
+        self.cancel_inline_field_edit();
         let _ = self.flush_pending_inline_raw_edit(settings);
         let prior_addr = self.selected_field_address().map(|(_, _, a)| a);
         let desc = self.undo_stack.redo_description().unwrap_or_default();
@@ -3493,6 +3576,12 @@ impl SessionState {
             return Ok(None);
         };
         self.summaries = self.doc.records.iter().map(Record::summary).collect();
+        self.record_sources = self
+            .doc
+            .records
+            .iter()
+            .map(|r| r.source_path().cloned())
+            .collect();
         self.recompute_filter_if_active();
         self.invalidate_search();
         let hint = outcome.selection_hint.clone().map(|mut h| {

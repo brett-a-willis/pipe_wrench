@@ -393,7 +393,6 @@ pub fn scan_reader<R: BufRead>(
             match kind {
                 RecordKind::Msh => {
                     msh_count += 1;
-                    batch_msh_count += 1;
                     if config.check_duplicate_control_ids {
                         if let Some(msh10) = extract_msh_field(header_line, delimiters, 10) {
                             if !msh10.is_empty() {
@@ -429,20 +428,8 @@ pub fn scan_reader<R: BufRead>(
                     }
                 }
                 RecordKind::Fhs => fhs_count += 1,
-                RecordKind::Bhs => {
-                    bhs_count += 1;
-                    batch_index += 1;
-                    in_batch = true;
-                    batch_msh_count = 0;
-                }
-                RecordKind::Bts => {
-                    bts_count += 1;
-                    if !in_batch {
-                        batch_index += 1;
-                    }
-                    in_batch = false;
-                    batch_msh_count = 0;
-                }
+                RecordKind::Bhs => bhs_count += 1,
+                RecordKind::Bts => bts_count += 1,
                 RecordKind::Fts => fts_count += 1,
             }
         };

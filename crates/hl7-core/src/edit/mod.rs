@@ -133,11 +133,8 @@ impl UndoStack {
     ) -> Result<(EditOutcome, Option<UndoWarning>), EditError> {
         let outcome = cmd.apply(doc)?;
 
-        // Discard redo branch and update estimated bytes.
-        for (gen, old_cmd) in self.redo_entries.drain(..) {
-            self.estimated_bytes = self
-                .estimated_bytes
-                .saturating_sub(old_cmd.estimated_bytes());
+        // Discard redo branch.
+        for (gen, _old_cmd) in self.redo_entries.drain(..) {
             if self.saved_generation == Some(gen) {
                 self.saved_generation = None;
             }
@@ -145,8 +142,8 @@ impl UndoStack {
 
         self.next_generation += 1;
         let gen = self.next_generation;
-        self.estimated_bytes = self.estimated_bytes.saturating_add(cmd.estimated_bytes());
         self.undo_entries.push((gen, cmd));
+        self.recompute_estimated_bytes();
 
         let warning = if !self.warning_emitted && self.estimated_bytes >= self.memory_warning_bytes
         {
@@ -169,6 +166,7 @@ impl UndoStack {
         };
         let outcome = cmd.undo(doc)?;
         self.redo_entries.push((gen, cmd));
+        self.recompute_estimated_bytes();
         Ok(Some(outcome))
     }
 
@@ -179,7 +177,20 @@ impl UndoStack {
         };
         let outcome = cmd.apply(doc)?;
         self.undo_entries.push((gen, cmd));
+        self.recompute_estimated_bytes();
         Ok(Some(outcome))
+    }
+
+    fn recompute_estimated_bytes(&mut self) {
+        self.estimated_bytes = self
+            .undo_entries
+            .iter()
+            .chain(self.redo_entries.iter())
+            .map(|(_, c)| c.estimated_bytes())
+            .fold(0usize, usize::saturating_add);
+        if self.estimated_bytes < self.memory_warning_bytes {
+            self.warning_emitted = false;
+        }
     }
 
     /// Returns `true` if at least one command can be undone.
